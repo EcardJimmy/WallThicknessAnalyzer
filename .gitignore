@@ -11,3 +11,4 @@ tests/models/*.step
 
 # Reference CAD models (not under version control)
 reference/
+*.out
