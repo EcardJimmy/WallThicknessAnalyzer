@@ -1,6 +1,6 @@
 # Wall Thickness Analyzer
 
-壁厚分析桌面軟體。規格見 [docs/Wall_Thickness_Analysis.md](docs/Wall_Thickness_Analysis.md)。
+壁厚分析桌面軟體。規格見 [docs/Wall_Thickness_Analysis.md](docs/Wall_Thickness_Analysis.md)，操作說明見 [使用手冊 docs/User_Manual.md](docs/User_Manual.md)。
 
 目前版本：**V0.1 Prototype**（規格 §14）
 
