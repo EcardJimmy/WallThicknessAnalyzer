@@ -67,6 +67,12 @@ class ThicknessViewer(QWidget):
         self.scale = ColorScale()
 
     # ------------------------------------------------------------- internals
+    def _add_mesh(self, mesh, **kw):
+        """add_mesh that never refits the camera (pyvista does so by default
+        while the camera was not set programmatically, which would undo the
+        user's zoom on every hover/refresh)."""
+        return self.plotter.add_mesh(mesh, reset_camera=False, **kw)
+
     def _remove(self, *names: str) -> None:
         for n in names:
             a = self._actors.pop(n, None)
@@ -80,7 +86,7 @@ class ThicknessViewer(QWidget):
     def _add_edges(self) -> None:
         self._remove("edges")
         if self._edges is not None and self.options.show_edges:
-            self._actors["edges"] = self.plotter.add_mesh(
+            self._actors["edges"] = self._add_mesh(
                 self._edges, color="#111827", line_width=1, pickable=False, render=False)
 
     # --------------------------------------------------------------- display
@@ -92,7 +98,7 @@ class ThicknessViewer(QWidget):
         self._remove_all()
         self._mesh_poly = mesh_to_polydata(mesh)
         self._edges = face_boundary_lines(mesh)
-        self._actors["model"] = self.plotter.add_mesh(
+        self._actors["model"] = self._add_mesh(
             self._mesh_poly, color=NEUTRAL_COLOR, smooth_shading=False, render=False)
         self._add_edges()
         self.picking.set_pickable([])
@@ -141,22 +147,22 @@ class ThicknessViewer(QWidget):
         colored &= ~na
 
         if colored.all():
-            self._actors["result"] = self.plotter.add_mesh(
+            self._actors["result"] = self._add_mesh(
                 poly, opacity=opacity, render=False, **color_args)
         else:
             # Neutral part is see-through only with Focus (CATIA style); hidden
             # sharp-edge bands alone keep the chosen opacity.
             rest = poly.extract_cells(np.nonzero(~colored & ~na)[0])
             if rest.n_cells:
-                self._actors["rest"] = self.plotter.add_mesh(
+                self._actors["rest"] = self._add_mesh(
                     rest, color=NEUTRAL_COLOR, opacity=opacity, render=False)
             if na.any():
-                self._actors["na"] = self.plotter.add_mesh(
+                self._actors["na"] = self._add_mesh(
                     poly.extract_cells(np.nonzero(na)[0]), color=self.scale.na_color,
                     opacity=1.0 if opts.focus_active else opacity, render=False)
             if colored.any():
                 part = poly.extract_cells(np.nonzero(colored)[0])
-                self._actors["focus"] = self.plotter.add_mesh(
+                self._actors["focus"] = self._add_mesh(
                     part, opacity=1.0 if opts.focus_active else opacity, render=False, **color_args)
 
         self._add_edges()
@@ -181,13 +187,13 @@ class ThicknessViewer(QWidget):
         if self.options.display_sphere:
             s = sphere_glyph(rec)
             if s is not None:
-                self._actors["pick_sphere"] = self.plotter.add_mesh(
+                self._actors["pick_sphere"] = self._add_mesh(
                     s, color="#f5d142", opacity=0.45, pickable=False, render=False)
         line = measure_line(rec)
         if line is not None:
-            self._actors["pick_line"] = self.plotter.add_mesh(
+            self._actors["pick_line"] = self._add_mesh(
                 line, color="#ffffff", line_width=3, pickable=False, render=False)
-        self._actors["pick_pts"] = self.plotter.add_mesh(
+        self._actors["pick_pts"] = self._add_mesh(
             contact_points(rec), color="#ff3b30", point_size=10,
             render_points_as_spheres=True, pickable=False, render=False)
         self.plotter.render()
