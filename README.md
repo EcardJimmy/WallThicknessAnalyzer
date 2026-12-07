@@ -9,6 +9,7 @@
 | 檔案 | 用途 |
 |---|---|
 | `run.bat` | 開啟桌面介面。可直接雙擊，或把 STEP 檔拖曳到上面直接開啟 |
+| `tools\create_shortcut.bat` | 在桌面建立「Wall Thickness Analyzer」捷徑（使用程式圖示 `resources\icons\app.ico`）。圖示由 `resources\icons\app.svg` 以 `tools\make_icon.py` 產生 |
 | `analyze.bat` | 批次分析（不開介面），例：`analyze.bat part.step --method sphere --no-sharp-edge 1 --csv part.csv`。不帶參數雙擊會顯示說明 |
 
 第一次執行會自動建立 `.venv` 並安裝套件（需 Python 3.10 以上，建議 3.12；需連網，約數分鐘），之後直接啟動。
@@ -55,6 +56,7 @@ print(result.record(0))                 # 規格 §9.1 ThicknessResult
 | 色階：預設 20 層均分（範圍預設 Auto：依可見有效區 2–98% 面積自動設定，取消勾選可手動輸入）或 §8 DFM 七段（自訂分界與顏色）；Discrete / Smooth、圖例 | ✅ |
 | Focus 上下限篩選、透明度 | ✅ |
 | On the fly 滑鼠查詢、內切球顯示 | ✅ |
+| 介面多語系（OPTIONS → 語言：English / 繁體中文，即時切換並記住設定） | ✅ |
 | 點選標示肉厚（Mark thickness：點擊模型釘上 t / X / Y / Z 標籤，Ctrl+Z 撤銷、Clear marks 清除） | ✅ |
 | 統計（面積加權）、各色階面積比例 | ✅ |
 | CSV 匯出、結果 NPZ 存取、CLI | ✅ |

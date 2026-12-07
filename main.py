@@ -94,6 +94,27 @@ def _install_gui_error_handling() -> None:
     sys.excepthook = hook
 
 
+def _set_app_id() -> None:
+    """Own taskbar identity on Windows: the taskbar shows the application
+    icon instead of the Python interpreter's."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("WallThicknessAnalyzer.App")
+        except Exception:  # noqa: BLE001 - cosmetic only
+            pass
+
+
+def _app_icon():
+    from pathlib import Path
+
+    from PySide6.QtGui import QIcon
+
+    icons = Path(__file__).resolve().parent / "resources" / "icons"
+    ico = icons / "app.ico"
+    return QIcon(str(ico)) if ico.exists() else QIcon(str(icons / "app.svg"))
+
+
 def run_gui(argv: list[str]) -> int:
     _install_gui_error_handling()
     from PySide6.QtWidgets import QApplication
@@ -101,9 +122,13 @@ def run_gui(argv: list[str]) -> int:
     from app.main_window import MainWindow
     from app.theme import apply_theme, dark_title_bar
 
+    _set_app_id()
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Wall Thickness Analyzer")
+    app.setWindowIcon(_app_icon())
     apply_theme(app)
+    from app import i18n
+    i18n.load_language()
     win = MainWindow()
     dark_title_bar(win)
     win.showMaximized()
