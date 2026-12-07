@@ -96,3 +96,51 @@ def test_npz_keeps_distances(tmp_path):
     r.save_npz(tmp_path / "r.npz")
     back = ThicknessResultSet.load_npz(tmp_path / "r.npz")
     np.testing.assert_array_equal(back.sharp_edge_distance, r.sharp_edge_distance)
+    np.testing.assert_array_equal(back.concave_edge_distance, r.concave_edge_distance)
+
+
+def _plate_top(r):
+    """Top face of the plate (z = 3) beside the rib, away from the plate ends."""
+    return (faces_where(r, (0, 0, 1)) & (np.abs(r.position[:, 2] - 3.0) < 1e-6)
+            & (r.position[:, 1] > 5) & (r.position[:, 1] < 55))
+
+
+def test_concave_switch_hides_rib_roots():
+    _, r = run("rib_plate", Method.SPHERE)
+    root = _plate_top(r) & (np.abs(r.position[:, 0] - 50) < 1.8)  # within 0.8 of x=49 / x=51
+    assert root.any()
+    assert not r.near_sharp_edge(1.0, include_concave=False)[root].any()
+    assert r.near_sharp_edge(1.0, include_concave=True)[root].all()
+    keep = r.statistics(no_sharp_edge=1.0, include_concave=False)
+    hide = r.statistics(no_sharp_edge=1.0, include_concave=True)
+    assert hide.excluded_ratio > keep.excluded_ratio
+
+
+def test_material_accumulation_stays_visible_with_concave_switch():
+    """The rib-root accumulation shows on the bottom face, which does not own the
+    concave edge, so it stays visible even when concave edges are excluded."""
+    _, r = run("rib_plate", Method.SPHERE)
+    assert r.statistics(no_sharp_edge=1.0, include_concave=True).max > 3.05
+
+
+def test_concave_distance_to_rib_root():
+    _, r = run("rib_plate", Method.SPHERE)
+    top = _plate_top(r)
+    x = r.position[top, 0]
+    expected = np.minimum(np.abs(x - 49), np.abs(x - 51))
+    np.testing.assert_allclose(r.concave_edge_distance[top], expected, atol=0.03)
+
+
+def test_concave_switch_without_distance_does_nothing():
+    _, r = run("rib_plate", Method.SPHERE)
+    assert not r.near_sharp_edge(None, include_concave=True).any()
+
+
+def test_concave_default_comes_from_config():
+    _, r = run("rib_plate", Method.SPHERE)
+    base = r.statistics(no_sharp_edge=1.0, include_concave=False).excluded_ratio
+    r.config.no_sharp_edge, r.config.no_sharp_edge_concave = 1.0, True
+    try:
+        assert r.statistics().excluded_ratio > base
+    finally:
+        r.config.no_sharp_edge, r.config.no_sharp_edge_concave = None, False

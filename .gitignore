@@ -8,3 +8,6 @@ dist/
 *.npz
 tests/models/*.step
 .claude/settings.local.json
+
+# Reference CAD models (not under version control)
+reference/

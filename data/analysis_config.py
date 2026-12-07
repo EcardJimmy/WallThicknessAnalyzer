@@ -50,6 +50,9 @@ class AnalysisConfig:
     # No sharp edge (spec §2 Options): hide samples closer than this distance (mm)
     # to a convex sharp edge of their face. None = disabled.
     no_sharp_edge: Optional[float] = None
+    # Also hide areas near concave sharp edges (e.g. rib roots). Off by default:
+    # material accumulation there is a real DFM signal (spec WT004).
+    no_sharp_edge_concave: bool = False
     # Dihedral angle (deg) above which an edge counts as sharp.
     sharp_edge_angle: float = 20.0
 

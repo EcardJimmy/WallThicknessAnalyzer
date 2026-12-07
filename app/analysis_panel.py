@@ -164,6 +164,13 @@ class AnalysisPanel(QTabWidget):
             "Hidden areas are excluded from the statistics.")
         self.no_sharp_edge = _spin(1.0, 0.0, 1000, 0.1)
         f.addRow(self.no_sharp_edge_on, self.no_sharp_edge)
+        self.no_sharp_edge_concave = QCheckBox("Include concave edges")
+        self.no_sharp_edge_concave.setToolTip(
+            "Also hide areas near concave sharp edges (e.g. rib roots).\n"
+            "Off by default: material accumulation there is a real sink-mark risk (WT004).")
+        self.no_sharp_edge_concave.setEnabled(False)
+        self.no_sharp_edge_on.toggled.connect(self.no_sharp_edge_concave.setEnabled)
+        f.addRow("", self.no_sharp_edge_concave)
         v.addWidget(box)
 
         reset = QPushButton("Reset visual properties")
@@ -172,7 +179,8 @@ class AnalysisPanel(QTabWidget):
         v.addStretch(1)
 
         for cb in (self.focus_below_on, self.focus_above_on, self.on_the_fly, self.display_sphere,
-                   self.transparency, self.show_edges, self.discrete, self.no_sharp_edge_on):
+                   self.transparency, self.show_edges, self.discrete, self.no_sharp_edge_on,
+                   self.no_sharp_edge_concave):
             cb.toggled.connect(self._display_changed)
         for s in (self.focus_below, self.focus_above, self.no_sharp_edge):
             s.valueChanged.connect(self._display_changed)
@@ -187,13 +195,14 @@ class AnalysisPanel(QTabWidget):
         for w_, val in ((self.focus_below_on, False), (self.focus_above_on, False),
                         (self.on_the_fly, True), (self.display_sphere, False),
                         (self.transparency, False), (self.show_edges, True), (self.discrete, True),
-                        (self.no_sharp_edge_on, False)):
+                        (self.no_sharp_edge_on, False), (self.no_sharp_edge_concave, False)):
             w_.blockSignals(True)
             w_.setChecked(val)
             w_.blockSignals(False)
         self.focus_below.setValue(2.5)
         self.focus_above.setValue(3.5)
         self.no_sharp_edge.setValue(1.0)
+        self.no_sharp_edge_concave.setEnabled(False)
         self.opacity.setValue(50)
         self._display_changed()
 
@@ -222,6 +231,7 @@ class AnalysisPanel(QTabWidget):
             focus_min=self.focus_below.value(),
             focus_max=self.focus_above.value(),
             no_sharp_edge=self.no_sharp_edge.value() if self.no_sharp_edge_on.isChecked() else None,
+            no_sharp_edge_concave=self.no_sharp_edge_concave.isChecked(),
         )
 
     def display_options(self) -> DisplayOptions:
@@ -237,4 +247,5 @@ class AnalysisPanel(QTabWidget):
             show_edges=self.show_edges.isChecked(),
             no_sharp_edge_enabled=self.no_sharp_edge_on.isChecked(),
             no_sharp_edge=self.no_sharp_edge.value(),
+            no_sharp_edge_concave=self.no_sharp_edge_concave.isChecked(),
         )

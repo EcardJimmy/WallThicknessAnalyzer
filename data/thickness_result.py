@@ -99,10 +99,14 @@ class ThicknessResultSet:
     source: str = ""
     # Distance to the nearest convex sharp edge of the sample's face (inf if none).
     sharp_edge_distance: Optional[np.ndarray] = None
+    # Distance to the nearest concave sharp edge of the sample's face (inf if none).
+    concave_edge_distance: Optional[np.ndarray] = None
 
     def __post_init__(self) -> None:
         if self.sharp_edge_distance is None:
             self.sharp_edge_distance = np.full(len(self.thickness), np.inf)
+        if self.concave_edge_distance is None:
+            self.concave_edge_distance = np.full(len(self.thickness), np.inf)
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -129,6 +133,7 @@ class ThicknessResultSet:
             "solid_id", "face_id", "triangle_id", "uv", "position", "normal", "area",
             "thickness", "opposite_point", "opposite_face_id", "sphere_center",
             "sphere_radius", "method", "status", "estimated_error", "sharp_edge_distance",
+            "concave_edge_distance",
         ]
         merged = {k: np.concatenate([getattr(p, k) for p in parts]) for k in names}
         pts, cells, off = [], [], 0
@@ -152,11 +157,17 @@ class ThicknessResultSet:
     def valid(self) -> np.ndarray:
         return (self.status != Status.INVALID.value) & ~np.isnan(self.thickness)
 
-    def near_sharp_edge(self, distance: Optional[float]) -> np.ndarray:
-        """Samples hidden by 'No sharp edge' at ``distance`` (all False when None)."""
+    def near_sharp_edge(self, distance: Optional[float], include_concave: bool = False) -> np.ndarray:
+        """Samples hidden by 'No sharp edge' at ``distance`` (all False when None).
+
+        Convex sharp edges always count; concave ones only with ``include_concave``.
+        """
         if distance is None:
             return np.zeros(len(self), dtype=bool)
-        return self.sharp_edge_distance < distance
+        hidden = self.sharp_edge_distance < distance
+        if include_concave:
+            hidden |= self.concave_edge_distance < distance
+        return hidden
 
     def record(self, i: int) -> ThicknessResult:
         uv = self.uv[i]
@@ -183,16 +194,18 @@ class ThicknessResultSet:
 
     def statistics(self, focus_min: Optional[float] = None,
                    focus_max: Optional[float] = None,
-                   no_sharp_edge=_UNSET) -> Statistics:
+                   no_sharp_edge=_UNSET,
+                   include_concave=_UNSET) -> Statistics:
         """Area-weighted statistics (spec §8).
 
-        ``no_sharp_edge`` defaults to the config value; samples it hides are
-        left out of every ratio, including valid_ratio.
+        ``no_sharp_edge`` and ``include_concave`` default to the config values;
+        samples hidden by them are left out of every ratio, including valid_ratio.
         """
         lo = self.config.focus_min if focus_min is None else focus_min
         hi = self.config.focus_max if focus_max is None else focus_max
         nse = self.config.no_sharp_edge if no_sharp_edge is self._UNSET else no_sharp_edge
-        hidden = self.near_sharp_edge(nse)
+        conc = self.config.no_sharp_edge_concave if include_concave is self._UNSET else include_concave
+        hidden = self.near_sharp_edge(nse, conc)
         full_area = float(self.area.sum())
         excluded = float(self.area[hidden].sum()) / full_area if full_area > 0 else 0.0
         v = self.valid & ~hidden
@@ -226,7 +239,7 @@ class ThicknessResultSet:
         "solid_id", "face_id", "triangle_id", "uv", "position", "normal", "area",
         "thickness", "opposite_point", "opposite_face_id", "sphere_center",
         "sphere_radius", "method", "status", "estimated_error", "mesh_points", "mesh_cells",
-        "sharp_edge_distance",
+        "sharp_edge_distance", "concave_edge_distance",
     ]
 
     def save_npz(self, path: str | Path) -> None:

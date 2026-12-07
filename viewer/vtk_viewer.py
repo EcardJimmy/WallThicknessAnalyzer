@@ -33,6 +33,7 @@ class DisplayOptions:
     show_edges: bool = True
     no_sharp_edge_enabled: bool = False
     no_sharp_edge: float = 1.0
+    no_sharp_edge_concave: bool = False
 
     @property
     def focus_active(self) -> bool:
@@ -115,7 +116,7 @@ class ThicknessViewer(QWidget):
                    position_x=0.88, position_y=0.1, height=0.75, width=0.06)
 
         # Coloured cells: not hidden by No sharp edge and, with Focus, out of range.
-        colored = ~self._result.near_sharp_edge(opts.no_sharp_edge_distance)
+        colored = ~self._result.near_sharp_edge(opts.no_sharp_edge_distance, opts.no_sharp_edge_concave)
         if opts.focus_active:
             with np.errstate(invalid="ignore"):
                 in_focus = np.zeros(len(t), dtype=bool)

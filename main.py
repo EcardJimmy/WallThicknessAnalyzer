@@ -27,6 +27,8 @@ def run_cli(argv: list[str]) -> int:
     p.add_argument("--no-exact", action="store_true", help="skip exact B-Rep verification")
     p.add_argument("--no-sharp-edge", type=float, metavar="MM",
                    help="exclude samples closer than MM to a convex sharp edge from the statistics")
+    p.add_argument("--include-concave", action="store_true",
+                   help="with --no-sharp-edge, also exclude areas near concave sharp edges")
     p.add_argument("--csv")
     p.add_argument("--npz")
     a = p.parse_args(argv)
@@ -34,7 +36,8 @@ def run_cli(argv: list[str]) -> int:
     overrides = {k: getattr(a, k) for k in ("tolerance", "sag", "step") if getattr(a, k) is not None}
     cfg = AnalysisConfig.preset(a.preset, method=Method(a.method.upper()), exact_refine=not a.no_exact,
                                 focus_min=a.focus[0], focus_max=a.focus[1],
-                                no_sharp_edge=a.no_sharp_edge, **overrides)
+                                no_sharp_edge=a.no_sharp_edge,
+                                no_sharp_edge_concave=a.include_concave, **overrides)
 
     def progress(f: float, msg: str) -> None:
         print(f"\r[{f * 100:5.1f}%] {msg:<60}", end="", file=sys.stderr, flush=True)
@@ -52,7 +55,9 @@ def run_cli(argv: list[str]) -> int:
     print(f"Focus     : thin {100 * st.thin_ratio:.1f}%  normal {100 * st.normal_ratio:.1f}%  "
           f"thick {100 * st.thick_ratio:.1f}%  valid {100 * st.valid_ratio:.1f}%")
     if cfg.no_sharp_edge is not None:
-        print(f"No sharp  : {cfg.no_sharp_edge} mm -> {100 * st.excluded_ratio:.1f}% of area excluded")
+        kind = "convex + concave" if cfg.no_sharp_edge_concave else "convex"
+        print(f"No sharp  : {cfg.no_sharp_edge} mm ({kind} edges) -> "
+              f"{100 * st.excluded_ratio:.1f}% of area excluded")
     for label, lo, hi, ratio in st.band_ratios:
         print(f"  {lo:>4g}–{hi:<4g} {label:<6} {100 * ratio:6.2f}%")
     if a.csv:

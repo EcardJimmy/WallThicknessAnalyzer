@@ -238,10 +238,12 @@ class MainWindow(QMainWindow):
             return
         opts = self.panel.display_options()
         nse = opts.no_sharp_edge_distance
-        st = self.result.statistics(opts.focus_below, opts.focus_above, no_sharp_edge=nse)
+        conc = opts.no_sharp_edge_concave
+        st = self.result.statistics(opts.focus_below, opts.focus_above, no_sharp_edge=nse,
+                                    include_concave=conc)
         self.stats.set_statistics(st)
         r = self.result
-        v = r.valid & ~r.near_sharp_edge(nse)
+        v = r.valid & ~r.near_sharp_edge(nse, conc)
         a, t = r.area[v], r.thickness[v]
         total = a.sum()
         ratios = [float(a[(t >= b.lo) & (t < b.hi)].sum() / total) if total > 0 else 0.0
@@ -258,8 +260,8 @@ class MainWindow(QMainWindow):
         if sid is None or self.result is None:
             self.stats.set_pick(None)
             return
-        nse = self.panel.display_options().no_sharp_edge_distance
-        hidden = bool(self.result.near_sharp_edge(nse)[sid])
+        opts = self.panel.display_options()
+        hidden = bool(self.result.near_sharp_edge(opts.no_sharp_edge_distance, opts.no_sharp_edge_concave)[sid])
         self.stats.set_pick(self.result.record(sid), hidden)
 
     def export_csv(self) -> None:

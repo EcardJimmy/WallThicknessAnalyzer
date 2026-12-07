@@ -13,6 +13,7 @@ HEADER = [
     "sample_id", "solid_id", "face_id", "x", "y", "z", "nx", "ny", "nz",
     "thickness_mm", "opposite_x", "opposite_y", "opposite_z", "opposite_face_id",
     "sphere_radius", "area_mm2", "method", "status", "estimated_error", "sharp_edge_distance",
+    "concave_edge_distance",
 ]
 
 
@@ -36,4 +37,5 @@ def export_csv(result: ThicknessResultSet, path: str | Path) -> None:
                 _METHOD_CODES[int(r.method[i])].value,
                 Status(int(r.status[i])).name, _f(r.estimated_error[i]),
                 _f(r.sharp_edge_distance[i]) if np.isfinite(r.sharp_edge_distance[i]) else "",
+                _f(r.concave_edge_distance[i]) if np.isfinite(r.concave_edge_distance[i]) else "",
             ])

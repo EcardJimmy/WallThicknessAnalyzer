@@ -157,4 +157,6 @@ class ThicknessEngine:
         edges = find_sharp_edges(mesh, topo, cfg.sharp_edge_angle)
         result.sharp_edge_distance = sharp_edge_distance(
             samples.position, samples.face_id, edges.select(edges.convex))
+        result.concave_edge_distance = sharp_edge_distance(
+            samples.position, samples.face_id, edges.select(~edges.convex))
         return result
