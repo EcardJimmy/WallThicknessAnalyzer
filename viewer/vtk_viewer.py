@@ -441,10 +441,13 @@ class ThicknessViewer(QWidget):
                 self._plane_widget = None
                 self.plotter.render()
             return
+        origin = self._widget_origin(plane)
         if self._plane_widget is None and self._bounds is not None:
             self._plane_widget = self.plotter.add_plane_widget(
                 lambda n, o: on_change(np.array(n), np.array(o)) if on_change else None,
-                normal=tuple(plane.normal), origin=tuple(plane.origin), bounds=self._bounds, factor=1.15,
+                # A list: VTK writes the origin back when it clamps it to the
+                # widget bounds, which fails with an empty TypeError on a tuple.
+                normal=[float(x) for x in plane.normal], origin=origin, bounds=self._bounds, factor=1.15,
                 color=PLANE_COLOR, implicit=True, outline_translation=False, normal_rotation=True,
                 interaction_event="always", test_callback=False, outline_opacity=0.0)
             w = self._plane_widget
@@ -459,10 +462,21 @@ class ThicknessViewer(QWidget):
             w.SetHandleSize(w.GetHandleSizeMinValue())
             self._lock_widget_normal(plane)
         elif self._plane_widget is not None:
-            self._plane_widget.SetNormal(*plane.normal)
-            self._plane_widget.SetOrigin(*plane.origin)
+            self._plane_widget.SetNormal(*[float(x) for x in plane.normal])
+            self._plane_widget.SetOrigin(*origin)
             self._lock_widget_normal(plane)
         self.plotter.render()
+
+    def _widget_origin(self, plane: SectionPlane) -> list[float]:
+        """Model centre projected onto the plane: a point of the plane inside
+        the widget bounds (a principal plane's own origin, e.g. (x, 0, 0), can
+        lie outside the part)."""
+        if self._bounds is None:
+            return [float(x) for x in plane.origin]
+        b = self._bounds
+        c = np.array([(b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2])
+        n = plane.normal
+        return [float(x) for x in c - ((c - plane.origin) @ n) * n]
 
     def _lock_widget_normal(self, plane: SectionPlane) -> None:
         """XY / YZ / XZ planes keep their axis (the hidden arrow cannot tilt them)."""
