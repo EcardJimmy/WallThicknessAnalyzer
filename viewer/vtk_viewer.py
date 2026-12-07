@@ -376,7 +376,9 @@ class ThicknessViewer(QWidget):
                 lambda n, o: on_change(np.array(n), np.array(o)) if on_change else None,
                 normal=tuple(plane.normal), origin=tuple(plane.origin), bounds=self._bounds, factor=1.15,
                 color=PLANE_COLOR, implicit=True, outline_translation=False, normal_rotation=True,
-                interaction_event="always", test_callback=False)
+                interaction_event="always", test_callback=False, outline_opacity=0.0)
+            # No bounding-box outline, also while the widget is selected.
+            self._plane_widget.GetSelectedOutlineProperty().SetOpacity(0.0)
         elif self._plane_widget is not None:
             self._plane_widget.SetNormal(*plane.normal)
             self._plane_widget.SetOrigin(*plane.origin)
