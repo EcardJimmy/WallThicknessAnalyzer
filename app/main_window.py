@@ -152,7 +152,13 @@ class MainWindow(QMainWindow):
         """Ribbon (ANALYSIS / VIEW tabs) and the floating view bar."""
         def action(text, ic, slot, shortcut=None, enabled=True, tip=None, checkable=False):
             a = QAction(icon(ic), text, self)
-            a.triggered.connect(slot)
+            if checkable:
+                # toggled(bool) always carries the state; triggered connected to a
+                # C++ slot such as QCheckBox.setChecked is matched to its no-arg
+                # overload and the call fails.
+                a.toggled.connect(lambda on, f=slot: f(on))
+            else:
+                a.triggered.connect(lambda _=False, f=slot: f())
             if shortcut:
                 a.setShortcut(QKeySequence(shortcut))
             a.setToolTip(f"{tip or text}" + (f"  ({shortcut})" if shortcut else ""))
@@ -186,14 +192,19 @@ class MainWindow(QMainWindow):
         persp.setChecked(False)  # parallel projection by default
 
         # Display toggles mirror the Options tab check boxes.
-        def mirror(text, ic, box, tip=None):
-            a = action(text, ic, box.setChecked, checkable=True, tip=tip)
+        def mirror(text, ic, box, tip=None, off=None):
+            """Checkable action mirroring a check box; for a radio button pass
+            ``off``, the button to select when the action is unchecked."""
+            def apply(on):
+                (box if on or off is None else off).setChecked(True if off is not None else on)
+            a = action(text, ic, apply, checkable=True, tip=tip)
             a.setChecked(box.isChecked())
             box.toggled.connect(a.setChecked)
             return a
 
         edges = mirror("Face edges", "edges", p.show_edges)
-        smooth = mirror("Smooth colours", "smooth", p.smooth, "Smooth / discrete thickness colours")
+        smooth = mirror("Smooth colours", "smooth", p.smooth, "Smooth / discrete thickness colours",
+                        off=p.discrete)
         sphere = mirror("Display sphere", "sphere", p.display_sphere)
         transp = mirror("Transparency", "transparency", p.transparency)
         onfly = mirror("On the fly", "measure", p.on_the_fly, "Query thickness under the cursor")
