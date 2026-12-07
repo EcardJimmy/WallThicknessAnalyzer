@@ -95,7 +95,8 @@ class MainWindow(QMainWindow):
         self.section_dock.hide()
         self._section: Optional[Section] = None
         self._section_seq = 0
-        self._section_shown_once = False
+        self._section_active = False
+        self._section_view_wanted = True  # open the 2D view with the section (first time, or if it was open)
         self._from_widget = False
         self._section_pool = ThreadPoolExecutor(max_workers=1)
         self._section_signal = _SectionSignal()
@@ -417,7 +418,11 @@ class MainWindow(QMainWindow):
         active = sp.active and self.model is not None
         self.section_view_action.setEnabled(active)
         self.dxf_action.setEnabled(active)
+        was_active, self._section_active = self._section_active, active
         if not active:
+            if was_active:  # the 2D view follows the section; remember whether it was open
+                self._section_view_wanted = self.section_dock.isVisible()
+                self.section_dock.hide()
             self._section_seq += 1  # drop pending results
             self._section_timer.stop()
             self._section = None
@@ -434,8 +439,7 @@ class MainWindow(QMainWindow):
             self.viewer.set_plane_widget(plane, self._on_plane_widget)
         sp.set_section(None, busy=True)
         self._section_timer.start()
-        if not self._section_shown_once:
-            self._section_shown_once = True
+        if not was_active and self._section_view_wanted:
             self._show_section_view()
 
     def _compute_section(self) -> None:
