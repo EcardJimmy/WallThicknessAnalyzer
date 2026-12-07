@@ -52,7 +52,7 @@ print(result.record(0))                 # 規格 §9.1 ThicknessResult
 | 網格與 Face ID、依 Step 取樣、精確曲面點與法向量 | ✅ |
 | Ray Casting + B-Rep 精確複驗 | ✅ |
 | Sphere 內切球 + B-Rep 精確複驗 | ✅ |
-| 色階：預設 20 層均分（範圍可調、Auto 依 2–98% 面積自動）或 §8 DFM 七段（自訂分界與顏色）；Discrete / Smooth、圖例 | ✅ |
+| 色階：預設 20 層均分（範圍預設 Auto：依可見有效區 2–98% 面積自動設定，取消勾選可手動輸入）或 §8 DFM 七段（自訂分界與顏色）；Discrete / Smooth、圖例 | ✅ |
 | Focus 上下限篩選、透明度 | ✅ |
 | On the fly 滑鼠查詢、內切球顯示 | ✅ |
 | 統計（面積加權）、各色階面積比例 | ✅ |

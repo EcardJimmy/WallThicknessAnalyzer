@@ -109,3 +109,13 @@ def test_smooth_polydata_interpolates_within_faces():
         p = np.unique(cells[res.face_id == f])
         assert (owner[p] == -1).all()
         owner[p] = f
+
+
+def test_auto_range_area_quantiles():
+    from viewer.color_scale import auto_range
+    t = np.r_[np.linspace(1.0, 3.0, 1001), 0.05, 60.0, np.nan]
+    a = np.r_[np.ones(1001), 1.0, 1.0, 50.0]  # small-area outliers, NaN ignored
+    assert auto_range(t, a) == (1.0, 3.0)
+    assert auto_range(np.array([np.nan]), np.array([1.0])) is None
+    lo, hi = auto_range(np.full(4, 2.03), np.ones(4))
+    assert hi > lo and lo <= 2.03 <= hi

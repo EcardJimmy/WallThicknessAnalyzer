@@ -5,7 +5,7 @@ from typing import Optional
 
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
                                QHeaderView, QLabel, QPushButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -53,9 +53,11 @@ class ColorPanel(QWidget):
         row.addWidget(self.range_min)
         row.addWidget(QLabel("–"))
         row.addWidget(self.range_max)
-        self.auto = QPushButton("Auto")
-        self.auto.setToolTip("Fit the range to the 2–98 % (area) thickness of the result")
-        self.auto.clicked.connect(self.autoRangeRequested)
+        self.auto = QCheckBox("Auto")
+        self.auto.setChecked(True)
+        self.auto.setToolTip("Fit the range to the 2–98 % (area) thickness of the visible result;\n"
+                             "uncheck to set the range by hand")
+        self.auto.toggled.connect(self._auto_toggled)
         row.addWidget(self.auto)
         form.addRow("Range:", row)
         layout.addLayout(form)
@@ -77,8 +79,19 @@ class ColorPanel(QWidget):
     # ------------------------------------------------------------------ rows
     def _sync_enabled(self) -> None:
         levels = self.scale.mode == MODE_LEVELS
-        for w in (self.levels, self.range_min, self.range_max, self.auto):
+        for w in (self.levels, self.auto):
             w.setEnabled(levels)
+        for w in (self.range_min, self.range_max):
+            w.setEnabled(levels and not self.auto.isChecked())
+
+    @property
+    def auto_range(self) -> bool:
+        return self.auto.isChecked()
+
+    def _auto_toggled(self, on: bool) -> None:
+        self._sync_enabled()
+        if on:
+            self.autoRangeRequested.emit()
 
     def _build_rows(self) -> None:
         self._spins.clear()
@@ -135,13 +148,22 @@ class ColorPanel(QWidget):
             return  # wait until max > min
         self._changed()
 
-    def set_range(self, lo: float, hi: float) -> None:
-        """Set the levels range (e.g. from Auto) and redraw."""
+    def set_range(self, lo: float, hi: float, emit: bool = True) -> None:
+        """Set the levels range (e.g. from Auto); ``emit=False`` updates silently."""
         for s, v in ((self.range_min, lo), (self.range_max, hi)):
             s.blockSignals(True)
             s.setValue(v)
             s.blockSignals(False)
-        self._range_changed()
+        if emit:
+            self._range_changed()
+            return
+        try:
+            self.scale.set_range(self.range_min.value(), self.range_max.value())
+        except ValueError:
+            return
+        self._ratios = None
+        if self.scale.mode == MODE_LEVELS:
+            self._build_rows()
 
     def _bounds_changed(self) -> None:
         try:
@@ -170,8 +192,13 @@ class ColorPanel(QWidget):
         self.levels.setValue(fresh.n_levels)
         self.levels.blockSignals(False)
         self.scale.n_levels = fresh.n_levels
-        self.set_range(fresh.range_min, fresh.range_max)
+        self.set_range(fresh.range_min, fresh.range_max, emit=False)
+        self.auto.blockSignals(True)
+        self.auto.setChecked(True)
+        self.auto.blockSignals(False)
+        self._sync_enabled()
         self._changed()
+        self.autoRangeRequested.emit()
 
     def update_histogram(self, ratios: Optional[list[float]]) -> None:
         """Show the area ratio of each band (computed against the current bounds)."""

@@ -11,6 +11,7 @@ one flat colour. Values below/above the range take the end colours.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Optional
 
 import numpy as np
 
@@ -41,6 +42,25 @@ def gradient(x: np.ndarray) -> np.ndarray:
     pos = np.linspace(0.0, 1.0, len(anchors))
     x = np.clip(np.asarray(x, dtype=float), 0.0, 1.0)
     return np.stack([np.interp(x, pos, anchors[:, k]) for k in range(3)], axis=-1)
+
+
+def auto_range(thickness: np.ndarray, area: np.ndarray,
+               quantiles: tuple[float, float] = (0.02, 0.98)) -> Optional[tuple[float, float]]:
+    """Range covering the given area quantiles of the finite thickness, rounded
+    outwards to 0.1 mm (None when there is no finite value)."""
+    t = np.asarray(thickness, dtype=float)
+    a = np.asarray(area, dtype=float)
+    ok = np.isfinite(t) & (a > 0)
+    if not ok.any():
+        return None
+    t, a = t[ok], a[ok]
+    order = np.argsort(t)
+    cum = np.cumsum(a[order]) / a.sum()
+    lo, hi = np.interp(quantiles, cum, t[order])
+    lo, hi = np.floor(lo * 10 + 1e-9) / 10, np.ceil(hi * 10 - 1e-9) / 10
+    if hi <= lo:
+        hi = lo + 0.1
+    return float(lo), float(hi)
 
 
 @dataclass

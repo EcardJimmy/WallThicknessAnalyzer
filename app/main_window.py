@@ -17,7 +17,7 @@ from analysis.thickness_engine import LoadedModel, ThicknessEngine
 from core.mesh_generator import tessellate
 from data.thickness_result import ThicknessResultSet
 from reports.csv_exporter import export_csv
-from viewer.color_scale import ColorScale
+from viewer.color_scale import ColorScale, auto_range
 from viewer.vtk_viewer import ThicknessViewer
 
 from .analysis_panel import AnalysisPanel
@@ -58,6 +58,7 @@ class MainWindow(QMainWindow):
         self._job: Optional[_Job] = None
         self._engine: Optional[ThicknessEngine] = None
         self._on_done: Optional[Callable] = None
+        self._auto_key = None
 
         self.scale = ColorScale()
         self.viewer = ThicknessViewer(self, on_pick=self._on_pick)
@@ -228,6 +229,7 @@ class MainWindow(QMainWindow):
     def _analysed(self, result: ThicknessResultSet, seconds: float) -> None:
         self.result = result
         self.viewer.options = self.panel.display_options()
+        self._sync_auto_range()
         self.viewer.show_result(result)
         self._update_statistics()
         for a in (self.export_action, self.save_action):
@@ -251,27 +253,31 @@ class MainWindow(QMainWindow):
                   for b in self.scale.bands]
         self.panel.colors.update_histogram(ratios)
 
-    def _auto_range(self) -> None:
+    def _auto_range(self, emit: bool = True) -> None:
         """Fit the level range to the 2-98 % area quantiles of the visible valid thickness."""
         if self.result is None:
             return
         opts = self.panel.display_options()
         r = self.result
         v = r.valid & ~r.near_sharp_edge(opts.no_sharp_edge_distance, opts.no_sharp_edge_concave)
-        if not v.any():
+        rng = auto_range(r.thickness[v], r.area[v])
+        if rng is not None:
+            self.panel.colors.set_range(*rng, emit=emit)
+
+    def _sync_auto_range(self) -> None:
+        """With Auto on, refit when the result or the hidden areas change."""
+        if self.result is None or not self.panel.colors.auto_range:
             return
-        t, a = r.thickness[v], r.area[v]
-        order = np.argsort(t)
-        cum = np.cumsum(a[order]) / a.sum()
-        lo, hi = np.interp([0.02, 0.98], cum, t[order])
-        lo, hi = np.floor(lo * 10) / 10, np.ceil(hi * 10) / 10
-        if hi <= lo:
-            hi = lo + 0.1
-        self.panel.colors.set_range(float(lo), float(hi))
+        opts = self.panel.display_options()
+        key = (id(self.result), opts.no_sharp_edge_distance, opts.no_sharp_edge_concave)
+        if key != self._auto_key:
+            self._auto_key = key
+            self._auto_range(emit=False)
 
     def _display_changed(self) -> None:
         self.viewer.options = self.panel.display_options()
         if self.result is not None:
+            self._sync_auto_range()
             self.viewer.refresh()
             self._update_statistics()
 
