@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
 
 from analysis.section import PRINCIPAL, Section, SectionPlane
 
+from .i18n import tr
+
 AXIS_OF = {"XY": ("Z", 2), "YZ": ("X", 0), "XZ": ("Y", 1)}
 AXIS_NAMES = {"XY": ("X", "Y"), "YZ": ("Y", "Z"), "XZ": ("X", "Z")}
 SLIDER_STEPS = 1000
@@ -132,7 +134,7 @@ class SectionPanel(QWidget):
 
     def set_available(self, ok: bool, reason: str = "") -> None:
         self.enable.setEnabled(ok)
-        self.enable.setToolTip(reason or "Cut the model with a plane and measure the wall thickness in the section")
+        self.enable.setToolTip(tr(reason or "Cut the model with a plane and measure the wall thickness in the section"))
         if not ok:
             self.enable.setChecked(False)
 
@@ -225,19 +227,20 @@ class SectionPanel(QWidget):
 
     def set_section(self, sec: Optional[Section], busy: bool = False) -> None:
         if busy:
-            self.stat_info.setText("Computing…")
+            self.stat_info.setText(tr("Computing…"))
             return
         st = sec.stats() if sec is not None else None
         if st is None:
             for lab in (self.stat_min, self.stat_mean, self.stat_max):
                 lab.setText("–")
-            self.stat_info.setText("" if sec is None else "The plane does not cut the model.")
+            self.stat_info.setText("" if sec is None else tr("The plane does not cut the model."))
             return
         self.stat_min.setText(f"<b>{st['min']:.3f} mm</b>")
         self.stat_mean.setText(f"{st['mean']:.2f} mm")
         self.stat_max.setText(f"{st['max']:.2f} mm")
-        self.stat_info.setText(f"{len(sec.loop_slices)} contour(s), {st['length']:.1f} mm long; "
-                               f"{100 * st['excluded']:.0f}% corner-limited; {sec.seconds:.2f} s")
+        self.stat_info.setText(tr("{n} contour(s), {length} mm long; {excluded}% corner-limited; {seconds} s",
+                                  n=len(sec.loop_slices), length=f"{st['length']:.1f}",
+                                  excluded=f"{100 * st['excluded']:.0f}", seconds=f"{sec.seconds:.2f}"))
 
     # ---------------------------------------------------------------- events
     def _emit_plane(self, *_) -> None:

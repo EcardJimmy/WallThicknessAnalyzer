@@ -35,6 +35,14 @@ MARK_COLOR = "#ffffff"
 MARK_BOX = "#23262e"
 MARK_POINT = "#ff3b30"
 MARK_OFFSET = (28, 34)  # label box offset from the marked point, px
+# VTK's built-in fonts have no CJK glyphs: non-ASCII titles use a system font file.
+CJK_FONTS = ("C:/Windows/Fonts/msjh.ttc", "C:/Windows/Fonts/msjh.ttf", "C:/Windows/Fonts/mingliu.ttc",
+             "/System/Library/Fonts/PingFang.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
+
+
+def _cjk_font() -> Optional[str]:
+    import os
+    return next((f for f in CJK_FONTS if os.path.exists(f)), None)
 # Actors cut by the section plane (thickness display and the plain model).
 CLIPPED = ("model", "edges", "result", "rest", "focus", "na")
 
@@ -171,6 +179,7 @@ class ThicknessViewer(QWidget):
         self._actors: dict[str, object] = {}
         self.options = DisplayOptions()
         self.scale = ColorScale()
+        self.bar_title = "Thickness (mm)"  # set in the UI language by the main window
         # Section: GPU clipping plane (instant while dragging) and the section actors.
         self._clip_plane = vtk.vtkPlane()
         self._clip_on = False
@@ -287,7 +296,7 @@ class ThicknessViewer(QWidget):
         lut = self.scale.lookup_table()
         opacity = opts.opacity if opts.transparency else 1.0
         n_bands = len(self.scale.bands)
-        bar = dict(title="Thickness (mm)", n_labels=min(n_bands + 1, 11), fmt="%.2f", vertical=True,
+        bar = dict(title=self.bar_title, n_labels=min(n_bands + 1, 11), fmt="%.2f", vertical=True,
                    position_x=0.90, position_y=0.12, height=0.62, width=0.045, color=TEXT,
                    title_font_size=14, label_font_size=12, font_family="arial")
         color_args = dict(scalars="thickness", cmap=lut, clim=lut.scalar_range,
@@ -328,6 +337,7 @@ class ThicknessViewer(QWidget):
                 self._actors["focus"] = self._add_mesh(
                     part, opacity=1.0 if opts.focus_active else opacity, render=False, **color_args)
 
+        self._cjk_bar_title()
         self._add_edges()
         self._apply_clip()
         self._draw_section()
@@ -335,6 +345,17 @@ class ThicknessViewer(QWidget):
         self.picking.on_the_fly = opts.on_the_fly
         self.picking.set_pickable([self._actors.get(k) for k in ("result", "focus", "na", "rest")])
         self.plotter.render()
+
+    def _cjk_bar_title(self) -> None:
+        if self.bar_title.isascii():
+            return
+        font = _cjk_font()
+        if font is None:
+            return
+        for bar in self.plotter.scalar_bars.values():
+            tp = bar.GetTitleTextProperty()
+            tp.SetFontFamily(vtk.VTK_FONT_FILE)
+            tp.SetFontFile(font)
 
     # ---------------------------------------------------------------- section
     @property

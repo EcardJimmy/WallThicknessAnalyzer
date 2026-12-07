@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QWidget
 from analysis.section import Section
 from viewer.color_scale import ColorScale, rgb_to_hex
 
+from .i18n import tr
 from .theme import ACCENT, BORDER, MUTED, TEXT, VIEW_BOTTOM
 
 FILL = "#2b4a3e"
@@ -96,7 +97,7 @@ class SectionView(QWidget):
         sec = self.section
         if sec is None or sec.empty:
             p.setPen(QColor(MUTED))
-            p.drawText(self.rect(), Qt.AlignCenter, "No section.\nEnable Section in the Sections tab.")
+            p.drawText(self.rect(), Qt.AlignCenter, tr("No section.\nEnable Section in the Sections tab."))
             return
         xf = self._xf()
         k = self._px_per_mm()
@@ -171,7 +172,7 @@ class SectionView(QWidget):
             t = sec.thickness[i]
             text = "N/A" if not np.isfinite(t) else f"{t:.2f} mm"
             if sec.limited[i]:
-                text += " (corner)"
+                text += tr(" (corner)")
             mid = (a + b) / 2
             fm = p.fontMetrics()
             w, h = fm.horizontalAdvance(text) + 10, fm.height() + 4

@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBo
 
 from viewer.color_scale import MODE_DFM, MODE_LEVELS, ColorScale, _default_dfm_bands
 
+from .i18n import tr
+
 
 def _mm_spin(value: float) -> QDoubleSpinBox:
     s = QDoubleSpinBox()
@@ -103,7 +105,7 @@ class ColorPanel(QWidget):
         self.table.clearContents()
         self.table.setRowCount(len(bands))
         for row, band in enumerate(bands):
-            self.table.setItem(row, 0, QTableWidgetItem(band.label))
+            self.table.setItem(row, 0, QTableWidgetItem(tr(band.label)))
             last = row == len(bands) - 1
             if editable and not last:
                 spin = _mm_spin(band.hi)
@@ -126,7 +128,7 @@ class ColorPanel(QWidget):
             return
         for row, band in enumerate(self.scale.bands):
             hi = "∞" if band.hi == float("inf") else f"{band.hi:g}"
-            self.table.item(row, 0).setText(f"{band.label}  {band.lo:g}–{hi}")
+            self.table.item(row, 0).setText(f"{tr(band.label)}  {band.lo:g}–{hi}")
 
     # --------------------------------------------------------------- editing
     def _changed(self, rebuild: bool = True) -> None:
@@ -182,7 +184,7 @@ class ColorPanel(QWidget):
 
     def _pick_color(self, row: int) -> None:
         band = self.scale.bands[row]
-        c = QColorDialog.getColor(QColor(band.color), self, f"Color for {band.label}")
+        c = QColorDialog.getColor(QColor(band.color), self, tr(band.label))
         if c.isValid():
             band.color = c.name()
             self.table.cellWidget(row, 2).setStyleSheet(f"background:{band.color}")

@@ -13,7 +13,7 @@ from viewer.vtk_viewer import DisplayOptions
 from .color_panel import ColorPanel
 from .section_panel import SectionPanel
 
-PRESET_LABELS = {"quick": "快速 Quick", "standard": "標準 Standard", "fine": "精細 Fine", "high": "高精度 High"}
+PRESET_LABELS = {"quick": "Quick", "standard": "Standard", "fine": "Fine", "high": "High"}
 
 
 def _spin(value: float, lo: float, hi: float, step: float, decimals: int = 3) -> QDoubleSpinBox:

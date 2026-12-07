@@ -8,7 +8,7 @@ from typing import Callable, Optional
 
 import numpy as np
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (QDockWidget, QFileDialog, QMainWindow, QMessageBox, QProgressBar,
                                QPushButton)
 
@@ -22,7 +22,9 @@ from reports.dxf_exporter import export_section_dxf
 from viewer.color_scale import ColorScale, auto_range
 from viewer.vtk_viewer import ThicknessViewer
 
+from . import i18n
 from .analysis_panel import AnalysisPanel
+from .i18n import tr, tr_message
 from .icons import icon
 from .ribbon import Ribbon
 from .section_view import SectionView
@@ -111,7 +113,7 @@ class MainWindow(QMainWindow):
         self.sections.lookRequested.connect(self._section_look)
         self.sections.viewRequested.connect(self._show_section_view)
         self.sections.exportRequested.connect(self.export_dxf)
-        self.sections.set_available(False, "Open a CAD model first")
+        self.sections.set_available(False, "Open a STEP or IGES file to start")
 
         self.tree.selectionTextChanged.connect(self.panel.set_selection_text)
         self.panel.displayChanged.connect(self._display_changed)
@@ -128,7 +130,10 @@ class MainWindow(QMainWindow):
         self.cancel_btn.clicked.connect(self._cancel)
         self.statusBar().addPermanentWidget(self.progress)
         self.statusBar().addPermanentWidget(self.cancel_btn)
-        self.statusBar().showMessage("Open a STEP or IGES file to start")
+        self.statusBar().showMessage(tr("Open a STEP or IGES file to start"))
+        if i18n.language() != "en":
+            self.set_language(i18n.language())
+            self.statusBar().showMessage(tr("Open a STEP or IGES file to start"))
 
     DOCK_WIDTHS = {"BROWSER": 280, "WALL THICKNESS": 340}
 
@@ -230,6 +235,19 @@ class MainWindow(QMainWindow):
         page.add_group("ORIENT", [home, front, top, right])
         page.add_group("CAMERA", [fit, persp])
         page.add_group("DISPLAY", [smooth, edges, transp])
+        page = rb.add_tab("OPTIONS")
+        group = QActionGroup(self)
+        group.setExclusive(True)
+        self.language_actions = {}
+        for code, name in i18n.LANGUAGES.items():
+            a = QAction(icon(f"lang_{code}"), name, self)
+            a.setCheckable(True)
+            a.setChecked(code == i18n.language())
+            a.setToolTip(name)
+            a.triggered.connect(lambda _=False, c=code: self.set_language(c))
+            group.addAction(a)
+            self.language_actions[code] = a
+        page.add_group("LANGUAGE", list(self.language_actions.values()))
         self.setMenuWidget(rb)
 
         for a in (fit, home, None, front, top, right, None, persp, edges, transp):
@@ -273,15 +291,15 @@ class MainWindow(QMainWindow):
         self.cancel_action.setEnabled(False)
         self.run_action.setEnabled(self.model is not None)
         if error:
-            self.statusBar().showMessage(error)
+            self.statusBar().showMessage(tr_message(error))
             if error != "Analysis cancelled":
-                QMessageBox.critical(self, "Wall Thickness Analyzer", error)
+                QMessageBox.critical(self, "Wall Thickness Analyzer", tr_message(error))
         elif on_done:
             on_done(res)
 
     def _on_progress(self, f: float, msg: str) -> None:
         self.progress.setValue(int(100 * f))
-        self.statusBar().showMessage(msg)
+        self.statusBar().showMessage(tr_message(msg))
 
     def _cancel(self) -> None:
         if self._engine is not None:
@@ -290,19 +308,19 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- actions
     def open_file(self, path: Optional[str] = None) -> None:
         if not path:
-            path, _ = QFileDialog.getOpenFileName(self, "Open CAD model", "", CAD_FILTER)
+            path, _ = QFileDialog.getOpenFileName(self, tr("Open CAD model"), "", CAD_FILTER)
             if not path:
                 return
         sag = self.panel.sag.value()
 
         def job(progress):
-            progress(0.1, f"Reading {Path(path).name}")
+            progress(0.1, tr("Reading {name}", name=Path(path).name))
             model = ThicknessEngine().load(path)
-            progress(0.7, "Tessellating for display")
+            progress(0.7, tr("Tessellating for display"))
             mesh = tessellate(model.topo, sag) if model.topo.n_solids else None
             return model, mesh
 
-        self._start(job, lambda res: self._loaded(path, *res), f"Loading {path}")
+        self._start(job, lambda res: self._loaded(path, *res), tr("Loading {path}", path=path))
 
     def _loaded(self, path: str, model: LoadedModel, mesh) -> None:
         self.model = model
@@ -325,16 +343,17 @@ class MainWindow(QMainWindow):
         notes = model.validation.messages + model.warnings
         self.setWindowTitle(f"Wall Thickness Analyzer V0.1 — {Path(path).name}")
         self.statusBar().showMessage(
-            f"Loaded {model.topo.n_solids} solid(s), {model.topo.n_faces} faces. " + "; ".join(notes))
+            tr("Loaded {solids} solid(s), {faces} faces.", solids=model.topo.n_solids, faces=model.topo.n_faces)
+            + " " + "; ".join(notes))
         if model.topo.n_solids == 0:
-            QMessageBox.warning(self, "No solid", "The file contains no closed solid to analyse.")
+            QMessageBox.warning(self, tr("No solid"), tr("The file contains no closed solid to analyse."))
 
     def run_analysis(self) -> None:
         if self.model is None:
             return
         solids, faces = self.tree.selection()
         if not faces and not solids:
-            QMessageBox.information(self, "Selection", "Check at least one solid or select faces.")
+            QMessageBox.information(self, tr("Selection"), tr("Check at least one solid or select faces."))
             return
         cfg = self.panel.config()
         model = self.model
@@ -348,7 +367,7 @@ class MainWindow(QMainWindow):
             return res, time.perf_counter() - t0
 
         self._engine = engine
-        self._start(job, lambda res: self._analysed(*res), "Analysing…")
+        self._start(job, lambda res: self._analysed(*res), tr("Analysing…"))
 
     def _analysed(self, result: ThicknessResultSet, seconds: float) -> None:
         self.result = result
@@ -358,7 +377,8 @@ class MainWindow(QMainWindow):
         self._update_statistics()
         for a in (self.export_action, self.save_action, self.mark_action):
             a.setEnabled(True)
-        self.statusBar().showMessage(f"Analysis done: {len(result):,} samples in {seconds:.1f} s")
+        self.statusBar().showMessage(tr("Analysis done: {samples} samples in {seconds} s",
+                                        samples=f"{len(result):,}", seconds=f"{seconds:.1f}"))
 
     def _update_statistics(self) -> None:
         if self.result is None:
@@ -423,12 +443,39 @@ class MainWindow(QMainWindow):
         hidden = bool(self.result.near_sharp_edge(opts.no_sharp_edge_distance, opts.no_sharp_edge_concave)[sid])
         self.stats.set_pick(self.result.record(sid), hidden)
 
+    # --------------------------------------------------------------- language
+    def set_language(self, code: str) -> None:
+        """Switch the user interface language now (and for the next sessions)."""
+        i18n.set_language(code)
+        self.language_actions[i18n.language()].setChecked(True)
+        i18n.retranslate(self)
+        # Texts built from data are rebuilt in the new language.
+        self.tree.retranslate()
+        self.panel.set_selection_text(self.tree.selection_text())
+        self.panel.colors._build_rows()
+        if self.result is not None:
+            self._update_statistics()
+        else:
+            self.stats.set_statistics(None)
+        self.stats.set_pick(None)
+        if self.sections.active:
+            self.sections.set_section(self._section)
+        if self.model is None:
+            self.sections.set_available(False, "Sections need the CAD model: open the STEP file"
+                                        if self.result is not None else "Open a STEP or IGES file to start")
+        else:
+            self.sections.set_available(True)
+        self.section_view.update()
+        self.viewer.bar_title = tr("Thickness (mm)")
+        self.viewer.refresh()
+        self.statusBar().showMessage(tr("Language: {name}", name=i18n.LANGUAGES[i18n.language()]))
+
     # ------------------------------------------------------------------ marks
     def _mark_mode(self, on: bool) -> None:
         self.viewer.set_mark_mode(on)
         if on:
-            self.statusBar().showMessage("Mark thickness: click the model to pin a label "
-                                         "(drag still rotates; Ctrl+Z removes the last mark)")
+            self.statusBar().showMessage(tr("Mark thickness: click the model to pin a label "
+                                            "(drag still rotates; Ctrl+Z removes the last mark)"))
         else:
             self.statusBar().clearMessage()
 
@@ -489,7 +536,7 @@ class MainWindow(QMainWindow):
             return  # a newer plane was requested meanwhile
         if isinstance(sec, Exception):
             self.sections.set_section(None)
-            self.statusBar().showMessage(f"Section failed: {sec}")
+            self.statusBar().showMessage(tr("Section failed: {error}", error=sec))
             return
         self._section = sec
         if self.result is None and self.panel.colors.auto_range:
@@ -526,37 +573,37 @@ class MainWindow(QMainWindow):
     def export_dxf(self) -> None:
         sec = self._section
         if sec is None or sec.empty:
-            QMessageBox.information(self, "Export DXF", "No section to export: enable Section first.")
+            QMessageBox.information(self, tr("Export DXF"), tr("No section to export: enable Section first."))
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export section DXF", "section.dxf", "DXF (*.dxf)")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Export section DXF"), "section.dxf", "DXF (*.dxf)")
         if path:
             export_section_dxf(sec, path, self.sections.caption())
-            self.statusBar().showMessage(f"Exported {path}")
+            self.statusBar().showMessage(tr("Exported {path}", path=path))
 
     def export_csv(self) -> None:
         if self.result is None:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export CSV", "thickness.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Export CSV"), "thickness.csv", "CSV (*.csv)")
         if path:
             export_csv(self.result, path)
-            self.statusBar().showMessage(f"Exported {path}")
+            self.statusBar().showMessage(tr("Exported {path}", path=path))
 
     def save_result(self) -> None:
         if self.result is None:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Save result", "thickness.npz", "Result (*.npz)")
+        path, _ = QFileDialog.getSaveFileName(self, tr("Save result"), "thickness.npz", "Result (*.npz)")
         if path:
             self.result.save_npz(path)
-            self.statusBar().showMessage(f"Saved {path}")
+            self.statusBar().showMessage(tr("Saved {path}", path=path))
 
     def load_result(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Load result", "", "Result (*.npz)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("Load result"), "", "Result (*.npz)")
         if not path:
             return
         try:
             result = ThicknessResultSet.load_npz(path)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Load result", str(exc))
+            QMessageBox.critical(self, tr("Load result"), str(exc))
             return
         self.viewer.clear_model()
         self.model = None
@@ -567,7 +614,8 @@ class MainWindow(QMainWindow):
         self.section_action.setEnabled(False)
         self._analysed(result, 0.0)
         self.viewer.view_iso()
-        self.statusBar().showMessage(f"Loaded result {path} ({len(result):,} samples)")
+        self.statusBar().showMessage(tr("Loaded result {path} ({samples} samples)", path=path,
+                                        samples=f"{len(result):,}"))
 
     def closeEvent(self, event) -> None:
         if self._engine is not None:

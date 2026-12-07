@@ -68,6 +68,12 @@ _SVG = {
                    'stroke-width="1.5"/><path d="M4 20 9 15" stroke="{L}" stroke-width="1.5"/>'
                    '<circle cx="8" cy="16.5" r="5" fill="#1f232c" stroke="{R}" stroke-width="1.6"/>'
                    '<path d="M6 14.5l4 4M10 14.5l-4 4" stroke="{R}" stroke-width="1.6"/>',
+    "lang_en": '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="{L}" stroke-width="1.5"/>'
+               '<text x="12" y="15.6" font-size="8.5" font-weight="bold" text-anchor="middle" fill="{B}" '
+               'font-family="Segoe UI, Arial">EN</text>',
+    "lang_zh_TW": '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="{L}" stroke-width="1.5"/>'
+                  '<text x="12" y="16.2" font-size="10" text-anchor="middle" fill="{O}" '
+                  'font-family="Microsoft JhengHei, PMingLiU">中</text>',
     "workspace": '<path d="M12 2.5 21 7.5v9L12 21.5 3 16.5v-9z" fill="none" stroke="{L}" stroke-width="1.4" '
                  'stroke-linejoin="round"/><path d="M3 7.5 12 12.5l9-5M12 12.5v9" fill="none" stroke="{L}" '
                  'stroke-width="1.2"/><path d="M12 12.5v9" stroke="{O}" stroke-width="2.6"/>',

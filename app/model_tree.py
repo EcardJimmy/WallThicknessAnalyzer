@@ -10,11 +10,13 @@ from PySide6.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem
 
 from analysis.thickness_engine import LoadedModel
 
+from .i18n import tr, tr_surface
 from .icons import icon
 from .theme import MUTED
 
 ROLE_KIND = Qt.UserRole
 ROLE_ID = Qt.UserRole + 1
+ROLE_INFO = Qt.UserRole + 2  # data of the info column, re-worded on a language change
 
 
 class ModelTree(QTreeWidget):
@@ -35,11 +37,13 @@ class ModelTree(QTreeWidget):
         self.blockSignals(True)
         self.clear()
         self._model = model
-        root = QTreeWidgetItem([Path(source).name or "Model", f"{model.topo.n_solids} solid(s)"])
+        root = QTreeWidgetItem([Path(source).name or "Model", ""])
+        root.setData(0, ROLE_INFO, ("solids", model.topo.n_solids))
         root.setIcon(0, icon("part"))
         self.addTopLevelItem(root)
         for s in model.topo.solids:
-            it = QTreeWidgetItem([s.name, f"{len(s.face_ids)} faces, {s.volume:.1f} mm³"])
+            it = QTreeWidgetItem([s.name, ""])
+            it.setData(0, ROLE_INFO, ("faces", len(s.face_ids), s.volume))
             it.setData(0, ROLE_KIND, "solid")
             it.setData(0, ROLE_ID, s.solid_id)
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
@@ -48,11 +52,13 @@ class ModelTree(QTreeWidget):
             root.addChild(it)
             for fid in s.face_ids:
                 f = model.topo.faces[fid]
-                fi = QTreeWidgetItem([f"Face.{fid + 1}", f.surface_type])
+                fi = QTreeWidgetItem([f"Face.{fid + 1}", ""])
+                fi.setData(0, ROLE_INFO, ("surface", f.surface_type))
                 fi.setData(0, ROLE_KIND, "face")
                 fi.setData(0, ROLE_ID, fid)
                 fi.setIcon(0, icon("face"))
                 it.addChild(fi)
+        self.retranslate()
         muted = QBrush(QColor(MUTED))
         stack = [root]
         while stack:
@@ -65,6 +71,23 @@ class ModelTree(QTreeWidget):
         self.resizeColumnToContents(0)
         self.blockSignals(False)
         self._emit_text()
+
+    def retranslate(self) -> None:
+        """(Re)write the info column in the current language."""
+        stack = [self.topLevelItem(i) for i in range(self.topLevelItemCount())]
+        while stack:
+            item = stack.pop()
+            info = item.data(0, ROLE_INFO)
+            if info:
+                kind = info[0]
+                if kind == "solids":
+                    item.setText(1, tr("{n} solid(s)", n=info[1]))
+                elif kind == "faces":
+                    item.setText(1, tr("{n} faces, {volume} mm³", n=info[1], volume=f"{info[2]:.1f}"))
+                else:
+                    item.setText(1, tr_surface(info[1]))
+            stack.extend(item.child(i) for i in range(item.childCount()))
+        self.resizeColumnToContents(0)
 
     def selection(self) -> tuple[Optional[list[int]], Optional[list[int]]]:
         """(solid_ids, face_ids). Selected face items take precedence over checked solids."""
@@ -82,14 +105,14 @@ class ModelTree(QTreeWidget):
 
     def selection_text(self) -> str:
         if self._model is None:
-            return "No selection"
+            return tr("No selection")
         solids, faces = self.selection()
         if faces:
-            return f"{len(faces)} face(s)"
+            return tr("{n} face(s)", n=len(faces))
         if not solids:
-            return "No selection"
+            return tr("No selection")
         if len(solids) == self._model.topo.n_solids:
-            return "All solids" if len(solids) > 1 else self._model.topo.solids[0].name
+            return tr("All solids") if len(solids) > 1 else self._model.topo.solids[0].name
         return ", ".join(self._model.topo.solids[s].name for s in solids)
 
     def _emit_text(self) -> None:
