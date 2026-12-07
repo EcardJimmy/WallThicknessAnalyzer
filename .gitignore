@@ -12,3 +12,6 @@ tests/models/*.step
 # Reference CAD models (not under version control)
 reference/
 *.out
+
+# Exported copy of the user manual (kept outside version control)
+docs/User_Manual.pdf

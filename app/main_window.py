@@ -79,8 +79,12 @@ class MainWindow(QMainWindow):
         self.tree = ModelTree()
         self.panel = AnalysisPanel(self.scale)
         self.stats = StatisticsPanel()
-        self._dock(self.tree, "BROWSER", Qt.LeftDockWidgetArea)
-        self._dock(self.panel, "WALL THICKNESS", Qt.RightDockWidgetArea)
+        # Wall thickness panel and model tree share the left side as tabs
+        # (panel in front); the 3D view gets the rest of the width.
+        panel_dock = self._dock(self.panel, "WALL THICKNESS", Qt.LeftDockWidgetArea)
+        tree_dock = self._dock(self.tree, "BROWSER", Qt.LeftDockWidgetArea)
+        self.tabifyDockWidget(panel_dock, tree_dock)
+        panel_dock.raise_()
         self._dock(self.stats, "STATISTICS", Qt.BottomDockWidgetArea)
         self._docks_sized = False
 
@@ -135,7 +139,7 @@ class MainWindow(QMainWindow):
             self.set_language(i18n.language())
             self.statusBar().showMessage(tr("Open a STEP or IGES file to start"))
 
-    DOCK_WIDTHS = {"BROWSER": 280, "WALL THICKNESS": 340}
+    DOCK_WIDTHS = {"WALL THICKNESS": 360}
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().showEvent(event)
@@ -153,6 +157,7 @@ class MainWindow(QMainWindow):
         d.setObjectName(title)
         d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         self.addDockWidget(area, d)
+        return d
 
     def _build_toolbar(self) -> None:
         """Ribbon (ANALYSIS / VIEW tabs) and the floating view bar."""
