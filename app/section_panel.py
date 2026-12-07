@@ -77,6 +77,7 @@ class SectionPanel(QWidget):
         self.clip.setToolTip("Hide the part on one side of the plane")
         self.flip = QCheckBox("Flip side")
         self.drag = QCheckBox("Drag plane in 3D")
+        self.drag.setChecked(True)
         self.drag.setToolTip("Move (arrow / plane) and rotate (normal) the plane in the 3D view")
         self.labels = QCheckBox("Thickness labels")
         self.labels.setChecked(True)
