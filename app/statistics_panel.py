@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 
 from data.thickness_result import Statistics, ThicknessResult
@@ -11,7 +12,10 @@ from data.thickness_result import Statistics, ThicknessResult
 class StatisticsPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName("Statistics")
+        self.setAttribute(Qt.WA_StyledBackground)
         h = QHBoxLayout(self)
+        h.setContentsMargins(10, 4, 10, 4)
         self._labels: dict[str, QLabel] = {}
         for key in ("Min", "Max", "Mean", "合格", "過薄", "過厚", "Valid", "Hidden", "Samples"):
             lab = QLabel()

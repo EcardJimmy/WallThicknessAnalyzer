@@ -99,10 +99,13 @@ def run_gui(argv: list[str]) -> int:
     from PySide6.QtWidgets import QApplication
 
     from app.main_window import MainWindow
+    from app.theme import apply_theme, dark_title_bar
 
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Wall Thickness Analyzer")
+    apply_theme(app)
     win = MainWindow()
+    dark_title_bar(win)
     win.showMaximized()
     if argv:
         win.open_file(argv[0])

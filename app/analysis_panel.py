@@ -90,6 +90,8 @@ class AnalysisPanel(QTabWidget):
         v.addWidget(box)
 
         run = QPushButton("Run")
+        run.setObjectName("Primary")
+        run.setMinimumHeight(30)
         run.clicked.connect(self.runRequested)
         v.addWidget(run)
         v.addStretch(1)

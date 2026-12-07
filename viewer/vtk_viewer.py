@@ -7,7 +7,9 @@ from typing import Callable, Optional
 import numpy as np
 import pyvista as pv
 from pyvistaqt import QtInteractor
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QVBoxLayout, QWidget
 
 from core.mesh_generator import TriMesh
 from data.thickness_result import ThicknessResult, ThicknessResultSet
@@ -17,7 +19,68 @@ from .picking_manager import PickingManager
 from .sphere_display import contact_points, measure_line, sphere_glyph
 from .thickness_mapper import face_boundary_lines, mesh_to_polydata, result_to_polydata, smooth_polydata
 
-BACKGROUND = ("#1f3047", "#4a5a78")
+# Dark CAD look (kept in step with app/theme.py).
+BACKGROUND = ("#1f232c", "#2e3340")  # bottom, top
+GRID_MINOR = "#414856"
+GRID_MAJOR = "#586276"
+EDGE_COLOR = "#0d1016"
+TEXT = "#d5d8df"
+
+
+def _nice_step(x: float) -> float:
+    """1, 2 or 5 times a power of ten, close to x."""
+    k = 10.0 ** np.floor(np.log10(max(x, 1e-9)))
+    for m in (1.0, 2.0, 5.0, 10.0):
+        if m * k >= x:
+            return m * k
+    return 10.0 * k
+
+
+def ground_grid(bounds, extent: float = 1.2):
+    """Minor/major grid lines on z = zmin, centred under the model, about
+    ``extent`` model diagonals from the centre."""
+    x0, x1, y0, y1, z0, z1 = bounds
+    diag = float(np.linalg.norm([x1 - x0, y1 - y0, z1 - z0])) or 1.0
+    step = _nice_step(diag / 10)
+    cells = int(np.ceil(extent * diag / step / 5)) * 5  # end on a major line
+    half = step * cells
+    cx = np.round((x0 + x1) / 2 / step) * step
+    cy = np.round((y0 + y1) / 2 / step) * step
+    z0 = z0 - 0.003 * diag  # just below the part: no z-fighting with its bottom face
+    ticks = np.arange(-cells, cells + 1)
+    out = []
+    for major in (False, True):
+        sel = ticks[(ticks % 5 == 0) == major]
+        pts, lines = [], []
+        for t in sel:
+            for a, b in (((cx + t * step, cy - half), (cx + t * step, cy + half)),
+                         ((cx - half, cy + t * step), (cx + half, cy + t * step))):
+                lines.append([2, len(pts), len(pts) + 1])
+                pts += [(a[0], a[1], z0), (b[0], b[1], z0)]
+        out.append(pv.PolyData(np.array(pts, float), lines=np.array(lines).ravel()))
+    return out  # [minor, major]
+
+
+class ViewBar(QFrame):
+    """Floating view toolbar at the bottom centre of the 3D view."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("ViewBar")
+        self._row = QHBoxLayout(self)
+        self._row.setContentsMargins(6, 4, 6, 4)
+        self._row.setSpacing(2)
+
+    def add_action(self, action: Optional[QAction]) -> None:
+        if action is None:
+            self._row.addSpacing(8)
+            return
+        b = QToolButton()
+        b.setDefaultAction(action)
+        b.setIconSize(QSize(20, 20))
+        b.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        self._row.addWidget(b)
+        self.adjustSize()
 
 
 @dataclass
@@ -52,8 +115,12 @@ class ThicknessViewer(QWidget):
         self.plotter = QtInteractor(self)
         layout.addWidget(self.plotter.interactor)
         self.plotter.set_background(BACKGROUND[0], top=BACKGROUND[1])
-        self.plotter.add_axes()
         self.plotter.enable_trackball_style()
+        self.plotter.enable_anti_aliasing("fxaa")
+        self._orientation = self.plotter.add_camera_orientation_widget()
+        self._bounds: Optional[tuple] = None
+        self.view_bar = ViewBar(self)
+        self.view_bar.setAttribute(Qt.WA_NativeWindow)  # stay above the native GL window
 
         self._on_pick = on_pick
         self.picking = PickingManager(self.plotter, self._handle_pick)
@@ -80,14 +147,36 @@ class ThicknessViewer(QWidget):
                 self.plotter.remove_actor(a, render=False)
 
     def _remove_all(self) -> None:
-        self._remove(*list(self._actors))
+        self._remove(*[k for k in self._actors if not k.startswith("grid")])
         self.plotter.remove_scalar_bar() if self.plotter.scalar_bars else None
+
+    def _set_scene(self, bounds) -> None:
+        """Remember the model bounds (camera fitting) and lay the ground grid under them."""
+        self._bounds = tuple(float(b) for b in bounds)
+        self._remove("grid_minor", "grid_major")
+        minor, major = ground_grid(self._bounds)
+        for key, mesh, color in (("grid_minor", minor, GRID_MINOR), ("grid_major", major, GRID_MAJOR)):
+            actor = self._add_mesh(mesh, color=color, line_width=1, lighting=False, pickable=False,
+                                   render=False)
+            # Keep the grid out of the automatic clipping range: otherwise the
+            # near plane moves to the grid corner closest to the eye, depth
+            # precision collapses and face-edge lines z-fight with the faces.
+            actor.SetUseBounds(False)
+            self._actors[key] = actor
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        bar = self.view_bar
+        bar.adjustSize()
+        bar.move((self.width() - bar.width()) // 2, self.height() - bar.height() - 14)
+        bar.raise_()
 
     def _add_edges(self) -> None:
         self._remove("edges")
         if self._edges is not None and self.options.show_edges:
             self._actors["edges"] = self._add_mesh(
-                self._edges, color="#111827", line_width=1, pickable=False, render=False)
+                self._edges, color=EDGE_COLOR, line_width=1.4, lighting=False, pickable=False,
+                render=False)
 
     # --------------------------------------------------------------- display
     def show_model(self, mesh: TriMesh) -> None:
@@ -101,14 +190,23 @@ class ThicknessViewer(QWidget):
         self._actors["model"] = self._add_mesh(
             self._mesh_poly, color=NEUTRAL_COLOR, smooth_shading=False, render=False)
         self._add_edges()
+        self._set_scene(self._mesh_poly.bounds)
         self.picking.set_pickable([])
-        self.plotter.reset_camera()
-        self.plotter.render()
+        self.view_iso()
+
+    def clear_model(self) -> None:
+        """Forget the displayed model (e.g. before showing a result loaded from file)."""
+        self._remove_all()
+        self._remove("grid_minor", "grid_major")
+        self._mesh_poly = self._edges = self._bounds = None
+        self._result = self._result_poly = self._smooth_poly = None
 
     def show_result(self, result: ThicknessResultSet) -> None:
         self._result = result
         self._result_poly = result_to_polydata(result)
         self._smooth_poly = None  # built on first smooth display
+        if self._bounds is None:
+            self._set_scene(self._result_poly.bounds)
         self.refresh()
 
     def refresh(self) -> None:
@@ -126,7 +224,8 @@ class ThicknessViewer(QWidget):
         opacity = opts.opacity if opts.transparency else 1.0
         n_bands = len(self.scale.bands)
         bar = dict(title="Thickness (mm)", n_labels=min(n_bands + 1, 11), fmt="%.2f", vertical=True,
-                   position_x=0.88, position_y=0.1, height=0.75, width=0.06)
+                   position_x=0.90, position_y=0.12, height=0.62, width=0.045, color=TEXT,
+                   title_font_size=14, label_font_size=12, font_family="arial")
         color_args = dict(scalars="thickness", cmap=lut, clim=lut.scalar_range,
                           nan_color=self.scale.na_color, interpolate_before_map=True,
                           scalar_bar_args=bar)
@@ -199,10 +298,48 @@ class ThicknessViewer(QWidget):
         self.plotter.render()
 
     # ------------------------------------------------------------------ misc
-    def reset_view(self) -> None:
-        self.plotter.view_isometric()
-        self.plotter.reset_camera()
+    def fit(self) -> None:
+        """Zoom to the model (the ground grid is not part of the fit)."""
+        r = self.plotter.renderer
+        if self._bounds is not None:
+            r.ResetCamera(self._bounds)
+            r.GetActiveCamera().Zoom(0.85)  # some margin around the part
+            r.ResetCameraClippingRange()
+        else:
+            self.plotter.reset_camera()
         self.plotter.render()
+
+    def _look(self, direction, up) -> None:
+        """Look along ``direction`` (from the eye to the model) and fit."""
+        cam = self.plotter.renderer.GetActiveCamera()
+        b = self._bounds or (-1, 1, -1, 1, -1, 1)
+        c = np.array([(b[0] + b[1]) / 2, (b[2] + b[3]) / 2, (b[4] + b[5]) / 2])
+        cam.SetFocalPoint(*c)
+        cam.SetPosition(*(c - np.asarray(direction, float)))
+        cam.SetViewUp(*up)
+        self.fit()
+
+    def view_iso(self) -> None:
+        self._look((-1, 1, -1), (0, 0, 1))  # from +X -Y +Z, Z up
+
+    def view_front(self) -> None:
+        self._look((0, 1, 0), (0, 0, 1))
+
+    def view_top(self) -> None:
+        self._look((0, 0, -1), (0, 1, 0))
+
+    def view_right(self) -> None:
+        self._look((-1, 0, 0), (0, 0, 1))
+
+    def set_perspective(self, on: bool) -> None:
+        if on:
+            self.plotter.disable_parallel_projection()
+        else:
+            self.plotter.enable_parallel_projection()
+        self.plotter.render()
+
+    def reset_view(self) -> None:
+        self.view_iso()
 
     def close(self) -> bool:
         self.plotter.close()

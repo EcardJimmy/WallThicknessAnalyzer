@@ -10,7 +10,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QDockWidget, QFileDialog, QMainWindow, QMessageBox, QProgressBar,
-                               QPushButton, QToolBar)
+                               QPushButton)
 
 from analysis.base_engine import AnalysisCancelled
 from analysis.thickness_engine import LoadedModel, ThicknessEngine
@@ -21,6 +21,8 @@ from viewer.color_scale import ColorScale, auto_range
 from viewer.vtk_viewer import ThicknessViewer
 
 from .analysis_panel import AnalysisPanel
+from .icons import icon
+from .ribbon import Ribbon
 from .model_tree import ModelTree
 from .statistics_panel import StatisticsPanel
 
@@ -68,9 +70,11 @@ class MainWindow(QMainWindow):
         self.tree = ModelTree()
         self.panel = AnalysisPanel(self.scale)
         self.stats = StatisticsPanel()
-        self._dock(self.tree, "Model", Qt.LeftDockWidgetArea)
-        self._dock(self.panel, "Wall Thickness Analysis", Qt.RightDockWidgetArea)
-        self._dock(self.stats, "Statistics", Qt.BottomDockWidgetArea)
+        self._dock(self.tree, "BROWSER", Qt.LeftDockWidgetArea)
+        self._dock(self.panel, "WALL THICKNESS", Qt.RightDockWidgetArea)
+        self._dock(self.stats, "STATISTICS", Qt.BottomDockWidgetArea)
+        self.resizeDocks([self.findChild(QDockWidget, "BROWSER")], [300], Qt.Horizontal)
+        self.resizeDocks([self.findChild(QDockWidget, "WALL THICKNESS")], [430], Qt.Horizontal)
 
         self.tree.selectionTextChanged.connect(self.panel.set_selection_text)
         self.panel.displayChanged.connect(self._display_changed)
@@ -93,32 +97,68 @@ class MainWindow(QMainWindow):
         d = QDockWidget(title, self)
         d.setWidget(widget)
         d.setObjectName(title)
+        d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
         self.addDockWidget(area, d)
 
     def _build_toolbar(self) -> None:
-        tb = QToolBar("Main")
-        tb.setObjectName("main_toolbar")
-        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.addToolBar(tb)
-
-        def action(text, slot, shortcut=None, enabled=True):
-            a = QAction(text, self)
+        """Ribbon (ANALYSIS / VIEW tabs) and the floating view bar."""
+        def action(text, ic, slot, shortcut=None, enabled=True, tip=None, checkable=False):
+            a = QAction(icon(ic), text, self)
             a.triggered.connect(slot)
             if shortcut:
                 a.setShortcut(QKeySequence(shortcut))
+            a.setToolTip(f"{tip or text}" + (f"  ({shortcut})" if shortcut else ""))
+            a.setCheckable(checkable)
             a.setEnabled(enabled)
-            tb.addAction(a)
+            self.addAction(a)  # shortcuts work wherever the focus is
             return a
 
-        action("Open STEP", self.open_file, "Ctrl+O")
-        sec = action("Section", lambda: None, enabled=False)
-        sec.setToolTip("Section analysis is planned for V0.4")
-        action("Reset", self.viewer.reset_view, "R")
-        self.run_action = action("Run", self.run_analysis, "F5", enabled=False)
-        tb.addSeparator()
-        self.export_action = action("Export CSV", self.export_csv, enabled=False)
-        self.save_action = action("Save Result", self.save_result, "Ctrl+S", enabled=False)
-        action("Load Result", self.load_result)
+        p = self.panel
+        open_a = action("Open STEP / IGES…", "open", self.open_file, "Ctrl+O")
+        load_a = action("Load result…", "load", self.load_result)
+        self.save_action = action("Save result…", "save", self.save_result, "Ctrl+S", enabled=False)
+        self.run_action = action("Run wall thickness", "run", self.run_analysis, "F5", enabled=False)
+        self.cancel_action = action("Cancel", "cancel", self._cancel, enabled=False)
+        sec = action("Section (V0.4)", "section", lambda: None, enabled=False,
+                     tip="Section analysis is planned for V0.4")
+        self.export_action = action("Export CSV…", "csv", self.export_csv, enabled=False)
+
+        fit = action("Fit", "fit", self.viewer.fit, "F")
+        home = action("Home (isometric)", "home", self.viewer.view_iso, "R")
+        front = action("Front", "front", self.viewer.view_front, "1")
+        top = action("Top", "top", self.viewer.view_top, "7")
+        right = action("Right", "right", self.viewer.view_right, "3")
+        persp = action("Perspective", "persp", self.viewer.set_perspective, checkable=True)
+        persp.setChecked(True)
+
+        # Display toggles mirror the Options tab check boxes.
+        def mirror(text, ic, box, tip=None):
+            a = action(text, ic, box.setChecked, checkable=True, tip=tip)
+            a.setChecked(box.isChecked())
+            box.toggled.connect(a.setChecked)
+            return a
+
+        edges = mirror("Face edges", "edges", p.show_edges)
+        smooth = mirror("Smooth colours", "smooth", p.smooth, "Smooth / discrete thickness colours")
+        sphere = mirror("Display sphere", "sphere", p.display_sphere)
+        transp = mirror("Transparency", "transparency", p.transparency)
+        onfly = mirror("On the fly", "measure", p.on_the_fly, "Query thickness under the cursor")
+
+        rb = Ribbon("THICKNESS", "workspace")
+        page = rb.add_tab("ANALYSIS")
+        page.add_group("FILE", [open_a, load_a, self.save_action])
+        page.add_group("ANALYZE", [self.run_action, self.cancel_action])
+        page.add_group("INSPECT", [onfly, sphere, sec])
+        page.add_group("DISPLAY", [smooth, edges, transp])
+        page.add_group("EXPORT", [self.export_action])
+        page = rb.add_tab("VIEW")
+        page.add_group("ORIENT", [home, front, top, right])
+        page.add_group("CAMERA", [fit, persp])
+        page.add_group("DISPLAY", [smooth, edges, transp])
+        self.setMenuWidget(rb)
+
+        for a in (fit, home, None, front, top, right, None, persp, edges, transp):
+            self.viewer.view_bar.add_action(a)
 
     # ------------------------------------------------------------- threading
     def _start(self, fn: Callable, on_done: Callable, busy: str) -> None:
@@ -137,6 +177,7 @@ class MainWindow(QMainWindow):
         self.progress.setValue(0)
         self.progress.show()
         self.cancel_btn.setVisible(self._engine is not None)
+        self.cancel_action.setEnabled(self._engine is not None)
         self.run_action.setEnabled(False)
         self.statusBar().showMessage(busy)
         self._thread.start()
@@ -154,6 +195,7 @@ class MainWindow(QMainWindow):
         self._engine = None
         self.progress.hide()
         self.cancel_btn.hide()
+        self.cancel_action.setEnabled(False)
         self.run_action.setEnabled(self.model is not None)
         if error:
             self.statusBar().showMessage(error)
@@ -314,8 +356,9 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Load result", str(exc))
             return
+        self.viewer.clear_model()
         self._analysed(result, 0.0)
-        self.viewer.reset_view()
+        self.viewer.view_iso()
         self.statusBar().showMessage(f"Loaded result {path} ({len(result):,} samples)")
 
     def closeEvent(self, event) -> None:
