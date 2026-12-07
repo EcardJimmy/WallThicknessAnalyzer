@@ -465,6 +465,8 @@ class MainWindow(QMainWindow):
                                         if self.result is not None else "Open a STEP or IGES file to start")
         else:
             self.sections.set_available(True)
+        if self._section is not None:
+            self.section_view.set_section(self._section, self.sections.caption(), self.sections.axis_names())
         self.section_view.update()
         self.viewer.bar_title = tr("Thickness (mm)")
         self.viewer.refresh()
@@ -577,7 +579,7 @@ class MainWindow(QMainWindow):
             return
         path, _ = QFileDialog.getSaveFileName(self, tr("Export section DXF"), "section.dxf", "DXF (*.dxf)")
         if path:
-            export_section_dxf(sec, path, self.sections.caption())
+            export_section_dxf(sec, path, self.sections.caption(english=True))
             self.statusBar().showMessage(tr("Exported {path}", path=path))
 
     def export_csv(self) -> None:

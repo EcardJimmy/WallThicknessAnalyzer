@@ -244,6 +244,8 @@ def _lookup(text: str, table: dict[str, str]) -> Optional[str]:
 
 def source(text: str) -> str:
     """The source string of a text shown in either language."""
+    if _lookup(text, ZH) is not None:  # already a source string (e.g. "Normal" vs the band 正常)
+        return text
     for table in (_REV_ZH, _REV_EN):
         got = _lookup(text, table)
         if got is not None:

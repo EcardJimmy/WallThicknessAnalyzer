@@ -194,12 +194,14 @@ class SectionPanel(QWidget):
         kind = self.kind.currentData()
         return AXIS_NAMES.get(kind, ("u", "v"))
 
-    def caption(self) -> str:
+    def caption(self, english: bool = False) -> str:
+        """Plane caption in the UI language (``english``: for DXF, which is ASCII only)."""
+        word = "Section" if english else tr("Section")
         kind = self.kind.currentData()
         if kind in PRINCIPAL:
-            return f"Section {kind}   {AXIS_OF[kind][0]} = {self.position.value():.2f} mm"
+            return f"{word} {kind}   {AXIS_OF[kind][0]} = {self.position.value():.2f} mm"
         n = self._normal_vec()
-        return f"Section n = ({n[0]:.3f}, {n[1]:.3f}, {n[2]:.3f})   d = {self.position.value():.2f} mm"
+        return f"{word} n = ({n[0]:.3f}, {n[1]:.3f}, {n[2]:.3f})   d = {self.position.value():.2f} mm"
 
     def set_from_widget(self, normal: np.ndarray, origin: np.ndarray) -> None:
         """Adopt a plane dragged in 3D (snaps to XY/YZ/XZ when aligned)."""
