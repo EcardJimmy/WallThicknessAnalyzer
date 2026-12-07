@@ -117,6 +117,7 @@ class ThicknessViewer(QWidget):
         self.plotter.set_background(BACKGROUND[0], top=BACKGROUND[1])
         self.plotter.enable_trackball_style()
         self.plotter.enable_anti_aliasing("fxaa")
+        self.plotter.enable_parallel_projection()  # CAD isometric (no perspective) by default
         self._orientation = self.plotter.add_camera_orientation_widget()
         self._bounds: Optional[tuple] = None
         self.view_bar = ViewBar(self)

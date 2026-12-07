@@ -48,6 +48,9 @@ class ColorPanel(QWidget):
         row = QHBoxLayout()
         self.range_min = _mm_spin(scale.range_min)
         self.range_max = _mm_spin(scale.range_max)
+        for sp in (self.range_min, self.range_max):
+            sp.setMinimumWidth(80)
+            sp.setRange(0.0, 999.0)
         for s in (self.range_min, self.range_max):
             s.valueChanged.connect(self._range_changed)
         row.addWidget(self.range_min)
@@ -58,8 +61,8 @@ class ColorPanel(QWidget):
         self.auto.setToolTip("Fit the range to the 2–98 % (area) thickness of the visible result;\n"
                              "uncheck to set the range by hand")
         self.auto.toggled.connect(self._auto_toggled)
-        row.addWidget(self.auto)
         form.addRow("Range:", row)
+        form.addRow("", self.auto)
         layout.addLayout(form)
 
         self.table = QTableWidget(0, 4)

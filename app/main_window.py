@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QDockWidget, QFileDialog, QMainWindow, QMessageBox, QProgressBar,
                                QPushButton)
@@ -73,8 +73,7 @@ class MainWindow(QMainWindow):
         self._dock(self.tree, "BROWSER", Qt.LeftDockWidgetArea)
         self._dock(self.panel, "WALL THICKNESS", Qt.RightDockWidgetArea)
         self._dock(self.stats, "STATISTICS", Qt.BottomDockWidgetArea)
-        self.resizeDocks([self.findChild(QDockWidget, "BROWSER")], [300], Qt.Horizontal)
-        self.resizeDocks([self.findChild(QDockWidget, "WALL THICKNESS")], [430], Qt.Horizontal)
+        self._docks_sized = False
 
         self.tree.selectionTextChanged.connect(self.panel.set_selection_text)
         self.panel.displayChanged.connect(self._display_changed)
@@ -92,6 +91,18 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.progress)
         self.statusBar().addPermanentWidget(self.cancel_btn)
         self.statusBar().showMessage("Open a STEP or IGES file to start")
+
+    DOCK_WIDTHS = {"BROWSER": 280, "WALL THICKNESS": 340}
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().showEvent(event)
+        if not self._docks_sized:  # after maximizing, else the layout overrides the sizes
+            self._docks_sized = True
+            QTimer.singleShot(0, self._size_docks)
+
+    def _size_docks(self) -> None:
+        docks = [self.findChild(QDockWidget, name) for name in self.DOCK_WIDTHS]
+        self.resizeDocks(docks, list(self.DOCK_WIDTHS.values()), Qt.Horizontal)
 
     def _dock(self, widget, title: str, area) -> None:
         d = QDockWidget(title, self)
@@ -128,8 +139,9 @@ class MainWindow(QMainWindow):
         front = action("Front", "front", self.viewer.view_front, "1")
         top = action("Top", "top", self.viewer.view_top, "7")
         right = action("Right", "right", self.viewer.view_right, "3")
-        persp = action("Perspective", "persp", self.viewer.set_perspective, checkable=True)
-        persp.setChecked(True)
+        persp = action("Perspective", "persp", self.viewer.set_perspective, checkable=True,
+                       tip="Perspective / parallel (isometric) projection")
+        persp.setChecked(False)  # parallel projection by default
 
         # Display toggles mirror the Options tab check boxes.
         def mirror(text, ic, box, tip=None):
