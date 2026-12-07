@@ -29,7 +29,7 @@ class RaycastEngine(BaseEngine):
         # skipped by the exit test in first_exit().
         origins = samples.mesh_position + ctx.eps * n
         ctx.report(0.0, "Ray casting")
-        t, tri = ctx.index.first_exit(origins, d)
+        t, tri, bary = ctx.index.first_exit(origins, d)
         t_mesh = t - ctx.eps
         hit = np.isfinite(t_mesh) & (t_mesh > 0) & (t_mesh <= ctx.max_thickness)
 
@@ -44,7 +44,8 @@ class RaycastEngine(BaseEngine):
             # Exact surface point is offset from the mesh point along the normal.
             guess = t_mesh[idx] + np.einsum("ij,ij->i", p - samples.mesh_position[idx], n[idx])
             window = 4.0 * cfg.sag + cfg.tolerance
-            exact = ctx.verifier.refine_ray(p, d[idx], guess, tri[idx], window)
+            exact = ctx.verifier.refine_ray(p, d[idx], guess, tri[idx], window, bary[idx],
+                                            newton_window=2.0 * cfg.sag + 1e-3)
             ok = np.isfinite(exact) & (exact > 0)
             thickness[idx[ok]] = exact[ok]
             error[idx[ok]] = EXACT_ERROR

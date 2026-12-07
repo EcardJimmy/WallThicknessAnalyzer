@@ -124,6 +124,14 @@ def find_sharp_edges(mesh: TriMesh, topo: TopologyManager,
     return SharpEdges(v[pairs[i]][sharp], fi[keep][sharp], fj[keep][sharp], angle[sharp], convex[sharp])
 
 
+def face_borders(mesh: TriMesh) -> SharpEdges:
+    """All face-boundary segments, each owned by its face (angle/convexity unset)."""
+    pairs, tri, _ = _boundary_segments(mesh)
+    fid = mesh.face_id[tri]
+    n = len(pairs)
+    return SharpEdges(mesh.vertices[pairs], fid, fid, np.zeros(n), np.zeros(n, dtype=bool))
+
+
 def sharp_edge_distance(positions: np.ndarray, face_ids: np.ndarray, edges: SharpEdges,
                         spacing: float = 0.05) -> np.ndarray:
     """Distance from each sample to the nearest sharp edge bounding its own face.
