@@ -1,0 +1,295 @@
+"""Main window (spec §3): model tree, 3D viewer, toolbar, analysis tabs, statistics."""
+from __future__ import annotations
+
+import time
+import traceback
+from pathlib import Path
+from typing import Callable, Optional
+
+import numpy as np
+from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (QDockWidget, QFileDialog, QMainWindow, QMessageBox, QProgressBar,
+                               QPushButton, QToolBar)
+
+from analysis.base_engine import AnalysisCancelled
+from analysis.thickness_engine import LoadedModel, ThicknessEngine
+from core.mesh_generator import tessellate
+from data.thickness_result import ThicknessResultSet
+from reports.csv_exporter import export_csv
+from viewer.color_scale import ColorScale
+from viewer.vtk_viewer import ThicknessViewer
+
+from .analysis_panel import AnalysisPanel
+from .model_tree import ModelTree
+from .statistics_panel import StatisticsPanel
+
+CAD_FILTER = "CAD files (*.step *.stp *.iges *.igs);;All files (*)"
+
+
+class _Job(QObject):
+    """Runs ``fn(progress)`` in a worker thread."""
+    progress = Signal(float, str)
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, fn: Callable):
+        super().__init__()
+        self.fn = fn
+
+    def run(self) -> None:
+        try:
+            self.finished.emit(self.fn(lambda f, m: self.progress.emit(f, m)))
+        except AnalysisCancelled:
+            self.failed.emit("Analysis cancelled")
+        except Exception as exc:  # noqa: BLE001 - reported to the user
+            traceback.print_exc()
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Wall Thickness Analyzer V0.1")
+        self.resize(1500, 920)
+        self.model: Optional[LoadedModel] = None
+        self.result: Optional[ThicknessResultSet] = None
+        self._thread: Optional[QThread] = None
+        self._job: Optional[_Job] = None
+        self._engine: Optional[ThicknessEngine] = None
+        self._on_done: Optional[Callable] = None
+
+        self.scale = ColorScale()
+        self.viewer = ThicknessViewer(self, on_pick=self._on_pick)
+        self.viewer.scale = self.scale
+        self.setCentralWidget(self.viewer)
+
+        self.tree = ModelTree()
+        self.panel = AnalysisPanel(self.scale)
+        self.stats = StatisticsPanel()
+        self._dock(self.tree, "Model", Qt.LeftDockWidgetArea)
+        self._dock(self.panel, "Wall Thickness Analysis", Qt.RightDockWidgetArea)
+        self._dock(self.stats, "Statistics", Qt.BottomDockWidgetArea)
+
+        self.tree.selectionTextChanged.connect(self.panel.set_selection_text)
+        self.panel.displayChanged.connect(self._display_changed)
+        self.panel.scaleChanged.connect(self._display_changed)
+        self.panel.runRequested.connect(self.run_analysis)
+
+        self._build_toolbar()
+        self.progress = QProgressBar()
+        self.progress.setMaximumWidth(260)
+        self.progress.hide()
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.hide()
+        self.cancel_btn.clicked.connect(self._cancel)
+        self.statusBar().addPermanentWidget(self.progress)
+        self.statusBar().addPermanentWidget(self.cancel_btn)
+        self.statusBar().showMessage("Open a STEP or IGES file to start")
+
+    def _dock(self, widget, title: str, area) -> None:
+        d = QDockWidget(title, self)
+        d.setWidget(widget)
+        d.setObjectName(title)
+        self.addDockWidget(area, d)
+
+    def _build_toolbar(self) -> None:
+        tb = QToolBar("Main")
+        tb.setObjectName("main_toolbar")
+        tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.addToolBar(tb)
+
+        def action(text, slot, shortcut=None, enabled=True):
+            a = QAction(text, self)
+            a.triggered.connect(slot)
+            if shortcut:
+                a.setShortcut(QKeySequence(shortcut))
+            a.setEnabled(enabled)
+            tb.addAction(a)
+            return a
+
+        action("Open STEP", self.open_file, "Ctrl+O")
+        sec = action("Section", lambda: None, enabled=False)
+        sec.setToolTip("Section analysis is planned for V0.4")
+        action("Reset", self.viewer.reset_view, "R")
+        self.run_action = action("Run", self.run_analysis, "F5", enabled=False)
+        tb.addSeparator()
+        self.export_action = action("Export CSV", self.export_csv, enabled=False)
+        self.save_action = action("Save Result", self.save_result, "Ctrl+S", enabled=False)
+        action("Load Result", self.load_result)
+
+    # ------------------------------------------------------------- threading
+    def _start(self, fn: Callable, on_done: Callable, busy: str) -> None:
+        if self._thread is not None:
+            return
+        self._thread = QThread(self)
+        self._job = _Job(fn)
+        self._job.moveToThread(self._thread)
+        self._thread.started.connect(self._job.run)
+        # Bound methods of this (GUI-thread) object => queued delivery on the GUI
+        # thread. A bare lambda would run in the worker and deadlock on wait().
+        self._on_done = on_done
+        self._job.progress.connect(self._on_progress)
+        self._job.finished.connect(self._on_job_finished)
+        self._job.failed.connect(self._on_job_failed)
+        self.progress.setValue(0)
+        self.progress.show()
+        self.cancel_btn.setVisible(self._engine is not None)
+        self.run_action.setEnabled(False)
+        self.statusBar().showMessage(busy)
+        self._thread.start()
+
+    def _on_job_finished(self, res) -> None:
+        self._finish(self._on_done, res, None)
+
+    def _on_job_failed(self, msg: str) -> None:
+        self._finish(None, None, msg)
+
+    def _finish(self, on_done, res, error: Optional[str]) -> None:
+        self._thread.quit()
+        self._thread.wait()
+        self._thread = self._job = None
+        self._engine = None
+        self.progress.hide()
+        self.cancel_btn.hide()
+        self.run_action.setEnabled(self.model is not None)
+        if error:
+            self.statusBar().showMessage(error)
+            if error != "Analysis cancelled":
+                QMessageBox.critical(self, "Wall Thickness Analyzer", error)
+        elif on_done:
+            on_done(res)
+
+    def _on_progress(self, f: float, msg: str) -> None:
+        self.progress.setValue(int(100 * f))
+        self.statusBar().showMessage(msg)
+
+    def _cancel(self) -> None:
+        if self._engine is not None:
+            self._engine.cancel()
+
+    # ---------------------------------------------------------------- actions
+    def open_file(self, path: Optional[str] = None) -> None:
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(self, "Open CAD model", "", CAD_FILTER)
+            if not path:
+                return
+        sag = self.panel.sag.value()
+
+        def job(progress):
+            progress(0.1, f"Reading {Path(path).name}")
+            model = ThicknessEngine().load(path)
+            progress(0.7, "Tessellating for display")
+            mesh = tessellate(model.topo, sag) if model.topo.n_solids else None
+            return model, mesh
+
+        self._start(job, lambda res: self._loaded(path, *res), f"Loading {path}")
+
+    def _loaded(self, path: str, model: LoadedModel, mesh) -> None:
+        self.model = model
+        self.result = None
+        self.tree.populate(model, path)
+        if mesh is not None:
+            self.viewer.show_model(mesh)
+        self.stats.set_statistics(None)
+        self.panel.colors.update_histogram(None)
+        for a in (self.export_action, self.save_action):
+            a.setEnabled(False)
+        self.run_action.setEnabled(model.topo.n_solids > 0)
+        notes = model.validation.messages + model.warnings
+        self.setWindowTitle(f"Wall Thickness Analyzer V0.1 — {Path(path).name}")
+        self.statusBar().showMessage(
+            f"Loaded {model.topo.n_solids} solid(s), {model.topo.n_faces} faces. " + "; ".join(notes))
+        if model.topo.n_solids == 0:
+            QMessageBox.warning(self, "No solid", "The file contains no closed solid to analyse.")
+
+    def run_analysis(self) -> None:
+        if self.model is None:
+            return
+        solids, faces = self.tree.selection()
+        if not faces and not solids:
+            QMessageBox.information(self, "Selection", "Check at least one solid or select faces.")
+            return
+        cfg = self.panel.config()
+        model = self.model
+
+        engine = ThicknessEngine(cfg)
+
+        def job(progress):
+            engine.progress = progress
+            t0 = time.perf_counter()
+            res = engine.analyze(model, solid_ids=solids, face_ids=faces)
+            return res, time.perf_counter() - t0
+
+        self._engine = engine
+        self._start(job, lambda res: self._analysed(*res), "Analysing…")
+
+    def _analysed(self, result: ThicknessResultSet, seconds: float) -> None:
+        self.result = result
+        self.viewer.options = self.panel.display_options()
+        self.viewer.show_result(result)
+        self._update_statistics()
+        for a in (self.export_action, self.save_action):
+            a.setEnabled(True)
+        self.statusBar().showMessage(f"Analysis done: {len(result):,} samples in {seconds:.1f} s")
+
+    def _update_statistics(self) -> None:
+        if self.result is None:
+            return
+        opts = self.panel.display_options()
+        st = self.result.statistics(opts.focus_below, opts.focus_above)
+        self.stats.set_statistics(st)
+        r = self.result
+        v = r.valid
+        a, t = r.area[v], r.thickness[v]
+        total = a.sum()
+        ratios = [float(a[(t >= b.lo) & (t < b.hi)].sum() / total) if total > 0 else 0.0
+                  for b in self.scale.bands]
+        self.panel.colors.update_histogram(ratios)
+
+    def _display_changed(self) -> None:
+        self.viewer.options = self.panel.display_options()
+        if self.result is not None:
+            self.viewer.refresh()
+            self._update_statistics()
+
+    def _on_pick(self, sid: Optional[int]) -> None:
+        self.stats.set_pick(None if sid is None or self.result is None else self.result.record(sid))
+
+    def export_csv(self) -> None:
+        if self.result is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export CSV", "thickness.csv", "CSV (*.csv)")
+        if path:
+            export_csv(self.result, path)
+            self.statusBar().showMessage(f"Exported {path}")
+
+    def save_result(self) -> None:
+        if self.result is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save result", "thickness.npz", "Result (*.npz)")
+        if path:
+            self.result.save_npz(path)
+            self.statusBar().showMessage(f"Saved {path}")
+
+    def load_result(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Load result", "", "Result (*.npz)")
+        if not path:
+            return
+        try:
+            result = ThicknessResultSet.load_npz(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Load result", str(exc))
+            return
+        self._analysed(result, 0.0)
+        self.viewer.reset_view()
+        self.statusBar().showMessage(f"Loaded result {path} ({len(result):,} samples)")
+
+    def closeEvent(self, event) -> None:
+        if self._engine is not None:
+            self._engine.cancel()
+        if self._thread is not None:
+            self._thread.quit()
+            self._thread.wait()
+        self.viewer.close()
+        super().closeEvent(event)

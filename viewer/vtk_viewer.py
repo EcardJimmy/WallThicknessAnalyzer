@@ -1,0 +1,173 @@
+"""3D viewer: model display, thickness colour map, focus filter, picking."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+import numpy as np
+import pyvista as pv
+from pyvistaqt import QtInteractor
+from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+from core.mesh_generator import TriMesh
+from data.thickness_result import ThicknessResult, ThicknessResultSet
+
+from .color_scale import NEUTRAL_COLOR, ColorScale
+from .picking_manager import PickingManager
+from .sphere_display import contact_points, measure_line, sphere_glyph
+from .thickness_mapper import face_boundary_lines, mesh_to_polydata, result_to_polydata
+
+BACKGROUND = ("#1f3047", "#4a5a78")
+
+
+@dataclass
+class DisplayOptions:
+    focus_below_enabled: bool = False
+    focus_below: float = 2.5
+    focus_above_enabled: bool = False
+    focus_above: float = 3.5
+    on_the_fly: bool = True
+    display_sphere: bool = False
+    transparency: bool = False
+    opacity: float = 0.5
+    show_edges: bool = True
+
+    @property
+    def focus_active(self) -> bool:
+        return self.focus_below_enabled or self.focus_above_enabled
+
+
+class ThicknessViewer(QWidget):
+    def __init__(self, parent=None, on_pick: Optional[Callable[[Optional[int]], None]] = None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.plotter = QtInteractor(self)
+        layout.addWidget(self.plotter.interactor)
+        self.plotter.set_background(BACKGROUND[0], top=BACKGROUND[1])
+        self.plotter.add_axes()
+        self.plotter.enable_trackball_style()
+
+        self._on_pick = on_pick
+        self.picking = PickingManager(self.plotter, self._handle_pick)
+        self._mesh_poly: Optional[pv.PolyData] = None
+        self._edges: Optional[pv.PolyData] = None
+        self._result: Optional[ThicknessResultSet] = None
+        self._result_poly: Optional[pv.PolyData] = None
+        self._actors: dict[str, object] = {}
+        self.options = DisplayOptions()
+        self.scale = ColorScale()
+
+    # ------------------------------------------------------------- internals
+    def _remove(self, *names: str) -> None:
+        for n in names:
+            a = self._actors.pop(n, None)
+            if a is not None:
+                self.plotter.remove_actor(a, render=False)
+
+    def _remove_all(self) -> None:
+        self._remove(*list(self._actors))
+        self.plotter.remove_scalar_bar() if self.plotter.scalar_bars else None
+
+    def _add_edges(self) -> None:
+        self._remove("edges")
+        if self._edges is not None and self.options.show_edges:
+            self._actors["edges"] = self.plotter.add_mesh(
+                self._edges, color="#111827", line_width=1, pickable=False, render=False)
+
+    # --------------------------------------------------------------- display
+    def show_model(self, mesh: TriMesh) -> None:
+        """Show the tessellated model before analysis."""
+        self._result = None
+        self._result_poly = None
+        self._remove_all()
+        self._mesh_poly = mesh_to_polydata(mesh)
+        self._edges = face_boundary_lines(mesh)
+        self._actors["model"] = self.plotter.add_mesh(
+            self._mesh_poly, color=NEUTRAL_COLOR, smooth_shading=False, render=False)
+        self._add_edges()
+        self.picking.set_pickable([])
+        self.plotter.reset_camera()
+        self.plotter.render()
+
+    def show_result(self, result: ThicknessResultSet) -> None:
+        self._result = result
+        self._result_poly = result_to_polydata(result)
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Rebuild the colour display from the current result, scale and options."""
+        if self._result_poly is None:
+            return
+        opts = self.options
+        poly = self._result_poly
+        self._remove_all()
+        t = poly.cell_data["thickness"]
+        lut = self.scale.lookup_table()
+        opacity = opts.opacity if opts.transparency else 1.0
+        bar = dict(title="Thickness (mm)", n_labels=7, fmt="%.1f", vertical=True,
+                   position_x=0.88, position_y=0.1, height=0.75, width=0.06)
+
+        if opts.focus_active:
+            with np.errstate(invalid="ignore"):
+                mask = np.zeros(len(t), dtype=bool)
+                if opts.focus_below_enabled:
+                    mask |= t < opts.focus_below
+                if opts.focus_above_enabled:
+                    mask |= t > opts.focus_above
+            rest = poly.extract_cells(np.nonzero(~mask)[0])
+            if rest.n_cells:
+                self._actors["rest"] = self.plotter.add_mesh(
+                    rest, color=NEUTRAL_COLOR, opacity=opacity, render=False)
+            if mask.any():
+                focus = poly.extract_cells(np.nonzero(mask)[0])
+                self._actors["focus"] = self.plotter.add_mesh(
+                    focus, scalars="thickness", cmap=lut, clim=lut.scalar_range,
+                    nan_color=self.scale.na_color, scalar_bar_args=bar, render=False)
+        else:
+            self._actors["result"] = self.plotter.add_mesh(
+                poly, scalars="thickness", cmap=lut, clim=lut.scalar_range,
+                nan_color=self.scale.na_color, opacity=opacity, scalar_bar_args=bar, render=False)
+
+        self._add_edges()
+        self.picking.on_the_fly = opts.on_the_fly
+        self.picking.set_pickable([self._actors.get(k) for k in ("result", "focus", "rest")])
+        self.plotter.render()
+
+    def set_edges(self, mesh: TriMesh) -> None:
+        self._edges = face_boundary_lines(mesh)
+
+    # ---------------------------------------------------------------- picking
+    def _handle_pick(self, sid: Optional[int]) -> None:
+        self._remove("pick_sphere", "pick_line", "pick_pts")
+        if sid is not None and self._result is not None:
+            self.show_pick(self._result.record(sid))
+        else:
+            self.plotter.render()
+        if self._on_pick:
+            self._on_pick(sid)
+
+    def show_pick(self, rec: ThicknessResult) -> None:
+        if self.options.display_sphere:
+            s = sphere_glyph(rec)
+            if s is not None:
+                self._actors["pick_sphere"] = self.plotter.add_mesh(
+                    s, color="#f5d142", opacity=0.45, pickable=False, render=False)
+        line = measure_line(rec)
+        if line is not None:
+            self._actors["pick_line"] = self.plotter.add_mesh(
+                line, color="#ffffff", line_width=3, pickable=False, render=False)
+        self._actors["pick_pts"] = self.plotter.add_mesh(
+            contact_points(rec), color="#ff3b30", point_size=10,
+            render_points_as_spheres=True, pickable=False, render=False)
+        self.plotter.render()
+
+    # ------------------------------------------------------------------ misc
+    def reset_view(self) -> None:
+        self.plotter.view_isometric()
+        self.plotter.reset_camera()
+        self.plotter.render()
+
+    def close(self) -> bool:
+        self.plotter.close()
+        return super().close()
