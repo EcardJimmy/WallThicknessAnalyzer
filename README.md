@@ -4,20 +4,22 @@
 
 目前版本：**V0.1 Prototype**（規格 §14）
 
-## 安裝
+## 執行（批次檔）
+
+| 檔案 | 用途 |
+|---|---|
+| `run.bat` | 開啟桌面介面。可直接雙擊，或把 STEP 檔拖曳到上面直接開啟 |
+| `analyze.bat` | 批次分析（不開介面），例：`analyze.bat part.step --method sphere --no-sharp-edge 1 --csv part.csv`。不帶參數雙擊會顯示說明 |
+
+第一次執行會自動建立 `.venv` 並安裝套件（需 Python 3.10 以上，建議 3.12；需連網，約數分鐘），之後直接啟動。
+若要強制重新安裝套件，刪除 `.venv\.installed` 即可。介面若無法啟動，錯誤記錄在 `%TEMP%\WallThicknessAnalyzer.log`。
+
+手動方式：
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-```
-
-## 使用
-
-```powershell
-# 桌面介面
 .venv\Scripts\python main.py [model.step]
-
-# 批次分析（不需 GUI）
 .venv\Scripts\python main.py analyze model.step --method sphere --preset standard --csv out.csv --npz out.npz
 ```
 
@@ -56,7 +58,8 @@ print(result.record(0))                 # 規格 §9.1 ThicknessResult
 | 統計（面積加權）、各色階面積比例 | ✅ |
 | CSV 匯出、結果 NPZ 存取、CLI | ✅ |
 | Hybrid、DFM、HTML/PDF 報告 | V0.5 |
-| 剖面、No sharp edge | V0.4 |
+| No sharp edge（凸尖銳邊附近區域不顯示、不計入統計） | ✅ |
+| 剖面 | V0.4 |
 | CATIA 整合、EXE | V1.0 |
 | STL 輸入 | 未排程（無 B-Rep，需走純網格路徑） |
 
@@ -65,4 +68,4 @@ print(result.record(0))                 # 規格 §9.1 ThicknessResult
 - **取樣**：每個 BRepMesh 三角形細分為 n² 個子三角形（n = ⌈最長邊 / Step⌉），每個子三角形中心一個樣本；子三角形即顯示網格（一格一樣本），其面積即統計權重。非平面面以 (u,v) 求精確曲面點與法向量。
 - **Ray Casting**：沿內法向在 Open3D BVH 上找第一個「離開材料」的交點（射線方向與交點三角形外法向同向），再以 `IntCurvesFace_Intersector`（曲面）或解析平面求精確距離。
 - **Sphere**：上限為射線長度的一半；在網格上對半徑做向量化二分搜尋（可行條件：球心至網格距離 ≥ r − sag）；再以精確接觸點 q 求切於 P 且過 q 的球半徑 r = |P−q|² / (2 n·(P−q))，並將球心投影回接觸面迭代收斂。投影落在面修剪範圍外時改用網格接觸點（凹邊接觸）。
-- 尖銳凸邊附近的內切球會依定義縮小（球同時受側面限制），因此最小值常出現在邊緣；V0.4 的 No sharp edge 選項將處理顯示與統計。
+- **No sharp edge**：由網格面界線配對還原 B-Rep 邊，以精確曲面法向量計算兩面夾角（> 20° 為尖銳邊，切線連續的圓角邊不算），並區分凸／凹邊。每個樣本記錄到「所屬面上最近凸尖銳邊」的距離；開啟選項後距離小於設定值的區域顯示為灰色並排除於統計。凸邊附近內切球依定義會縮小到 0，這是要排除的假性過薄；凹邊（如肋板根部）不排除，因為材料聚集（WT004）是真實的 DFM 訊號。

@@ -31,10 +31,16 @@ class DisplayOptions:
     transparency: bool = False
     opacity: float = 0.5
     show_edges: bool = True
+    no_sharp_edge_enabled: bool = False
+    no_sharp_edge: float = 1.0
 
     @property
     def focus_active(self) -> bool:
         return self.focus_below_enabled or self.focus_above_enabled
+
+    @property
+    def no_sharp_edge_distance(self):
+        return self.no_sharp_edge if self.no_sharp_edge_enabled else None
 
 
 class ThicknessViewer(QWidget):
@@ -108,26 +114,35 @@ class ThicknessViewer(QWidget):
         bar = dict(title="Thickness (mm)", n_labels=7, fmt="%.1f", vertical=True,
                    position_x=0.88, position_y=0.1, height=0.75, width=0.06)
 
+        # Coloured cells: not hidden by No sharp edge and, with Focus, out of range.
+        colored = ~self._result.near_sharp_edge(opts.no_sharp_edge_distance)
         if opts.focus_active:
             with np.errstate(invalid="ignore"):
-                mask = np.zeros(len(t), dtype=bool)
+                in_focus = np.zeros(len(t), dtype=bool)
                 if opts.focus_below_enabled:
-                    mask |= t < opts.focus_below
+                    in_focus |= t < opts.focus_below
                 if opts.focus_above_enabled:
-                    mask |= t > opts.focus_above
-            rest = poly.extract_cells(np.nonzero(~mask)[0])
-            if rest.n_cells:
-                self._actors["rest"] = self.plotter.add_mesh(
-                    rest, color=NEUTRAL_COLOR, opacity=opacity, render=False)
-            if mask.any():
-                focus = poly.extract_cells(np.nonzero(mask)[0])
-                self._actors["focus"] = self.plotter.add_mesh(
-                    focus, scalars="thickness", cmap=lut, clim=lut.scalar_range,
-                    nan_color=self.scale.na_color, scalar_bar_args=bar, render=False)
-        else:
+                    in_focus |= t > opts.focus_above
+            colored &= in_focus
+
+        if colored.all():
             self._actors["result"] = self.plotter.add_mesh(
                 poly, scalars="thickness", cmap=lut, clim=lut.scalar_range,
                 nan_color=self.scale.na_color, opacity=opacity, scalar_bar_args=bar, render=False)
+        else:
+            # Neutral part is see-through only with Focus (CATIA style); hidden
+            # sharp-edge bands alone keep the chosen opacity.
+            rest = poly.extract_cells(np.nonzero(~colored)[0])
+            if rest.n_cells:
+                self._actors["rest"] = self.plotter.add_mesh(
+                    rest, color=NEUTRAL_COLOR, opacity=opacity, render=False)
+            if colored.any():
+                part = poly.extract_cells(np.nonzero(colored)[0])
+                self._actors["focus"] = self.plotter.add_mesh(
+                    part, scalars="thickness", cmap=lut, clim=lut.scalar_range,
+                    nan_color=self.scale.na_color,
+                    opacity=1.0 if opts.focus_active else opacity,
+                    scalar_bar_args=bar, render=False)
 
         self._add_edges()
         self.picking.on_the_fly = opts.on_the_fly

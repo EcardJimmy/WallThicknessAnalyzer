@@ -157,9 +157,13 @@ class AnalysisPanel(QTabWidget):
         self.show_edges = QCheckBox("Show face edges")
         self.show_edges.setChecked(True)
         f.addRow(self.show_edges)
-        nse = QCheckBox("No sharp edge (V0.4)")
-        nse.setEnabled(False)
-        f.addRow(nse)
+        self.no_sharp_edge_on = QCheckBox("No sharp edge")
+        self.no_sharp_edge_on.setToolTip(
+            "Hide areas closer than this distance to a convex sharp edge of their face.\n"
+            "Near such edges the inscribed sphere shrinks to zero by definition.\n"
+            "Hidden areas are excluded from the statistics.")
+        self.no_sharp_edge = _spin(1.0, 0.0, 1000, 0.1)
+        f.addRow(self.no_sharp_edge_on, self.no_sharp_edge)
         v.addWidget(box)
 
         reset = QPushButton("Reset visual properties")
@@ -168,9 +172,9 @@ class AnalysisPanel(QTabWidget):
         v.addStretch(1)
 
         for cb in (self.focus_below_on, self.focus_above_on, self.on_the_fly, self.display_sphere,
-                   self.transparency, self.show_edges, self.discrete):
+                   self.transparency, self.show_edges, self.discrete, self.no_sharp_edge_on):
             cb.toggled.connect(self._display_changed)
-        for s in (self.focus_below, self.focus_above):
+        for s in (self.focus_below, self.focus_above, self.no_sharp_edge):
             s.valueChanged.connect(self._display_changed)
         self.opacity.valueChanged.connect(self._display_changed)
         return w
@@ -182,12 +186,14 @@ class AnalysisPanel(QTabWidget):
     def _reset_visual(self) -> None:
         for w_, val in ((self.focus_below_on, False), (self.focus_above_on, False),
                         (self.on_the_fly, True), (self.display_sphere, False),
-                        (self.transparency, False), (self.show_edges, True), (self.discrete, True)):
+                        (self.transparency, False), (self.show_edges, True), (self.discrete, True),
+                        (self.no_sharp_edge_on, False)):
             w_.blockSignals(True)
             w_.setChecked(val)
             w_.blockSignals(False)
         self.focus_below.setValue(2.5)
         self.focus_above.setValue(3.5)
+        self.no_sharp_edge.setValue(1.0)
         self.opacity.setValue(50)
         self._display_changed()
 
@@ -215,6 +221,7 @@ class AnalysisPanel(QTabWidget):
             exact_refine=self.exact.isChecked(),
             focus_min=self.focus_below.value(),
             focus_max=self.focus_above.value(),
+            no_sharp_edge=self.no_sharp_edge.value() if self.no_sharp_edge_on.isChecked() else None,
         )
 
     def display_options(self) -> DisplayOptions:
@@ -228,4 +235,6 @@ class AnalysisPanel(QTabWidget):
             transparency=self.transparency.isChecked(),
             opacity=self.opacity.value() / 100.0,
             show_edges=self.show_edges.isChecked(),
+            no_sharp_edge_enabled=self.no_sharp_edge_on.isChecked(),
+            no_sharp_edge=self.no_sharp_edge.value(),
         )

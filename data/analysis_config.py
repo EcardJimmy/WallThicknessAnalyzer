@@ -47,6 +47,11 @@ class AnalysisConfig:
     # Focus / acceptance range (spec §2 Options Focus, §8 normal band).
     focus_min: float = 2.5
     focus_max: float = 3.5
+    # No sharp edge (spec §2 Options): hide samples closer than this distance (mm)
+    # to a convex sharp edge of their face. None = disabled.
+    no_sharp_edge: Optional[float] = None
+    # Dihedral angle (deg) above which an edge counts as sharp.
+    sharp_edge_angle: float = 20.0
 
     @classmethod
     def preset(cls, name: str, **overrides) -> "AnalysisConfig":
@@ -58,6 +63,8 @@ class AnalysisConfig:
             raise ValueError("tolerance, sag and step must be positive")
         if self.focus_min > self.focus_max:
             raise ValueError("focus_min must not exceed focus_max")
+        if self.no_sharp_edge is not None and self.no_sharp_edge < 0:
+            raise ValueError("no_sharp_edge must be >= 0")
         if self.max_subdivision < 1:
             raise ValueError("max_subdivision must be >= 1")
         self.method = Method(self.method)
@@ -69,6 +76,7 @@ class AnalysisConfig:
 
     @classmethod
     def from_dict(cls, d: dict) -> "AnalysisConfig":
-        cfg = cls(**d)
+        known = cls.__dataclass_fields__
+        cfg = cls(**{k: v for k, v in d.items() if k in known})
         cfg.method = Method(cfg.method)
         return cfg

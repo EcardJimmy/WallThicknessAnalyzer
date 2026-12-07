@@ -25,13 +25,16 @@ def run_cli(argv: list[str]) -> int:
     p.add_argument("--step", type=float)
     p.add_argument("--focus", type=float, nargs=2, metavar=("MIN", "MAX"), default=(2.5, 3.5))
     p.add_argument("--no-exact", action="store_true", help="skip exact B-Rep verification")
+    p.add_argument("--no-sharp-edge", type=float, metavar="MM",
+                   help="exclude samples closer than MM to a convex sharp edge from the statistics")
     p.add_argument("--csv")
     p.add_argument("--npz")
     a = p.parse_args(argv)
 
     overrides = {k: getattr(a, k) for k in ("tolerance", "sag", "step") if getattr(a, k) is not None}
     cfg = AnalysisConfig.preset(a.preset, method=Method(a.method.upper()), exact_refine=not a.no_exact,
-                                focus_min=a.focus[0], focus_max=a.focus[1], **overrides)
+                                focus_min=a.focus[0], focus_max=a.focus[1],
+                                no_sharp_edge=a.no_sharp_edge, **overrides)
 
     def progress(f: float, msg: str) -> None:
         print(f"\r[{f * 100:5.1f}%] {msg:<60}", end="", file=sys.stderr, flush=True)
@@ -48,6 +51,8 @@ def run_cli(argv: list[str]) -> int:
     print(f"Thickness : min {st.min:.3f}  max {st.max:.3f}  mean {st.mean:.3f} mm (area weighted)")
     print(f"Focus     : thin {100 * st.thin_ratio:.1f}%  normal {100 * st.normal_ratio:.1f}%  "
           f"thick {100 * st.thick_ratio:.1f}%  valid {100 * st.valid_ratio:.1f}%")
+    if cfg.no_sharp_edge is not None:
+        print(f"No sharp  : {cfg.no_sharp_edge} mm -> {100 * st.excluded_ratio:.1f}% of area excluded")
     for label, lo, hi, ratio in st.band_ratios:
         print(f"  {lo:>4g}–{hi:<4g} {label:<6} {100 * ratio:6.2f}%")
     if a.csv:
@@ -59,7 +64,33 @@ def run_cli(argv: list[str]) -> int:
     return 0
 
 
+def _install_gui_error_handling() -> None:
+    """Under pythonw there is no console: log to a file and show errors in a dialog."""
+    import tempfile
+    import traceback
+    from pathlib import Path
+
+    if sys.stderr is None or sys.stdout is None:
+        log = open(Path(tempfile.gettempdir()) / "WallThicknessAnalyzer.log", "a",
+                   encoding="utf-8", buffering=1)
+        sys.stdout = sys.stdout or log
+        sys.stderr = sys.stderr or log
+
+    def hook(exc_type, exc, tb):
+        text = "".join(traceback.format_exception(exc_type, exc, tb))
+        print(text, file=sys.stderr)
+        try:
+            from PySide6.QtWidgets import QApplication, QMessageBox
+            if QApplication.instance() is not None:
+                QMessageBox.critical(None, "Wall Thickness Analyzer", f"Unexpected error:\n\n{exc}")
+        except Exception:  # noqa: BLE001 - never fail inside the hook
+            pass
+
+    sys.excepthook = hook
+
+
 def run_gui(argv: list[str]) -> int:
+    _install_gui_error_handling()
     from PySide6.QtWidgets import QApplication
 
     from app.main_window import MainWindow

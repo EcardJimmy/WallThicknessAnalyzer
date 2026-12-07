@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
 from OCP.BRepPrimAPI import (BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder,
                              BRepPrimAPI_MakePrism, BRepPrimAPI_MakeSphere)
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-from OCP.TopoDS import TopoDS_Shape
+from OCP.TopAbs import TopAbs_EDGE
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS, TopoDS_Shape
 
 
 def _unify(shape: TopoDS_Shape) -> TopoDS_Shape:
@@ -69,6 +72,27 @@ def boss_with_hole(t: float = 3.0) -> TopoDS_Shape:
     return _unify(BRepAlgoAPI_Cut(BRepAlgoAPI_Fuse(plate, boss).Shape(), hole).Shape())
 
 
+def filleted_plate(t: float = 3.0, radius: float = 1.0) -> TopoDS_Shape:
+    """Flat plate whose four top edges are filleted (tangent, i.e. not sharp)."""
+    plate = flat_plate(t)
+    mk = BRepFilletAPI_MakeFillet(plate)
+    exp = TopExp_Explorer(plate, TopAbs_EDGE)
+    as_edge = getattr(TopoDS, "Edge_s", None) or TopoDS.Edge
+    seen = []
+    while exp.More():
+        e = as_edge(exp.Current())
+        if not any(e.IsSame(o) for o in seen):
+            seen.append(e)
+            from OCP.BRepAdaptor import BRepAdaptor_Curve
+            c = BRepAdaptor_Curve(e)
+            p0 = c.Value(c.FirstParameter())
+            p1 = c.Value(c.LastParameter())
+            if abs(p0.Z() - t) < 1e-9 and abs(p1.Z() - t) < 1e-9:
+                mk.Add(radius, e)
+        exp.Next()
+    return mk.Shape()
+
+
 ALL_MODELS = {
     "flat_plate": flat_plate,
     "stepped_plate": stepped_plate,
@@ -77,6 +101,7 @@ ALL_MODELS = {
     "wedge": wedge,
     "rib_plate": rib_plate,
     "boss_with_hole": boss_with_hole,
+    "filleted_plate": filleted_plate,
 }
 
 

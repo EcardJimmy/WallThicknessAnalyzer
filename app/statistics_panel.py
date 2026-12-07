@@ -13,7 +13,7 @@ class StatisticsPanel(QWidget):
         super().__init__(parent)
         h = QHBoxLayout(self)
         self._labels: dict[str, QLabel] = {}
-        for key in ("Min", "Max", "Mean", "合格", "過薄", "過厚", "Valid", "Samples"):
+        for key in ("Min", "Max", "Mean", "合格", "過薄", "過厚", "Valid", "Hidden", "Samples"):
             lab = QLabel()
             lab.setMinimumWidth(90)
             self._labels[key] = lab
@@ -42,9 +42,10 @@ class StatisticsPanel(QWidget):
         put("過薄", f"{100 * st.thin_ratio:.1f}%")
         put("過厚", f"{100 * st.thick_ratio:.1f}%")
         put("Valid", f"{100 * st.valid_ratio:.1f}%")
+        put("Hidden", f"{100 * st.excluded_ratio:.1f}%")
         put("Samples", f"{st.sample_count:,}")
 
-    def set_pick(self, rec: Optional[ThicknessResult]) -> None:
+    def set_pick(self, rec: Optional[ThicknessResult], hidden: bool = False) -> None:
         if rec is None:
             self.pick.setText("<i>Hover the model to query thickness</i>")
             return
@@ -52,4 +53,5 @@ class StatisticsPanel(QWidget):
         x, y, z = rec.position
         self.pick.setText(
             f"<b>t = {t}</b> &nbsp; {rec.method} / {rec.status} &nbsp; "
-            f"Face.{rec.face_id + 1} &nbsp; ({x:.2f}, {y:.2f}, {z:.2f})")
+            f"Face.{rec.face_id + 1} &nbsp; ({x:.2f}, {y:.2f}, {z:.2f})"
+            + (" &nbsp; <i>(near sharp edge, hidden)</i>" if hidden else ""))

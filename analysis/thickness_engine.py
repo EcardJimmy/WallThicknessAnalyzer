@@ -24,6 +24,7 @@ from data.thickness_result import ThicknessResultSet
 
 from .base_engine import AnalysisCancelled, EngineContext, ProgressCallback
 from .exact_verification import ExactVerifier
+from .feature_recognition import find_sharp_edges, sharp_edge_distance
 from .raycast_engine import RaycastEngine
 from .sphere_engine import SphereEngine
 
@@ -135,7 +136,7 @@ class ThicknessEngine:
             verifier=verifier,
             max_thickness=cfg.max_thickness or diag,
             eps=max(1e-6 * diag, 1e-6) * 10,
-            progress=lambda f, m: report(0.3 + 0.7 * f, m),
+            progress=lambda f, m: report(0.3 + 0.65 * f, m),
             is_cancelled=check,
         )
         result = ThicknessResultSet.allocate(
@@ -152,4 +153,8 @@ class ThicknessEngine:
             config=cfg,
         )
         ENGINES[cfg.method](ctx).compute(samples, result)
+        report(0.98, "Detecting sharp edges")
+        edges = find_sharp_edges(mesh, topo, cfg.sharp_edge_angle)
+        result.sharp_edge_distance = sharp_edge_distance(
+            samples.position, samples.face_id, edges.select(edges.convex))
         return result

@@ -60,6 +60,7 @@ class Statistics:
     mean: float  # area weighted
     total_area: float
     valid_ratio: float  # by area
+    excluded_ratio: float  # area hidden by No sharp edge
     thin_ratio: float  # below focus_min, by valid area
     normal_ratio: float  # within [focus_min, focus_max]
     thick_ratio: float  # above focus_max
@@ -96,6 +97,12 @@ class ThicknessResultSet:
     mesh_cells: np.ndarray  # (N,3) display triangles, one per sample
     config: AnalysisConfig = field(default_factory=AnalysisConfig)
     source: str = ""
+    # Distance to the nearest convex sharp edge of the sample's face (inf if none).
+    sharp_edge_distance: Optional[np.ndarray] = None
+
+    def __post_init__(self) -> None:
+        if self.sharp_edge_distance is None:
+            self.sharp_edge_distance = np.full(len(self.thickness), np.inf)
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -121,7 +128,7 @@ class ThicknessResultSet:
         names = [
             "solid_id", "face_id", "triangle_id", "uv", "position", "normal", "area",
             "thickness", "opposite_point", "opposite_face_id", "sphere_center",
-            "sphere_radius", "method", "status", "estimated_error",
+            "sphere_radius", "method", "status", "estimated_error", "sharp_edge_distance",
         ]
         merged = {k: np.concatenate([getattr(p, k) for p in parts]) for k in names}
         pts, cells, off = [], [], 0
@@ -145,6 +152,12 @@ class ThicknessResultSet:
     def valid(self) -> np.ndarray:
         return (self.status != Status.INVALID.value) & ~np.isnan(self.thickness)
 
+    def near_sharp_edge(self, distance: Optional[float]) -> np.ndarray:
+        """Samples hidden by 'No sharp edge' at ``distance`` (all False when None)."""
+        if distance is None:
+            return np.zeros(len(self), dtype=bool)
+        return self.sharp_edge_distance < distance
+
     def record(self, i: int) -> ThicknessResult:
         uv = self.uv[i]
         return ThicknessResult(
@@ -166,19 +179,30 @@ class ThicknessResultSet:
         )
 
     # ------------------------------------------------------------- statistics
+    _UNSET = object()
+
     def statistics(self, focus_min: Optional[float] = None,
-                   focus_max: Optional[float] = None) -> Statistics:
-        """Area-weighted statistics (spec §8)."""
+                   focus_max: Optional[float] = None,
+                   no_sharp_edge=_UNSET) -> Statistics:
+        """Area-weighted statistics (spec §8).
+
+        ``no_sharp_edge`` defaults to the config value; samples it hides are
+        left out of every ratio, including valid_ratio.
+        """
         lo = self.config.focus_min if focus_min is None else focus_min
         hi = self.config.focus_max if focus_max is None else focus_max
-        v = self.valid
-        total = float(self.area.sum())
+        nse = self.config.no_sharp_edge if no_sharp_edge is self._UNSET else no_sharp_edge
+        hidden = self.near_sharp_edge(nse)
+        full_area = float(self.area.sum())
+        excluded = float(self.area[hidden].sum()) / full_area if full_area > 0 else 0.0
+        v = self.valid & ~hidden
+        total = float(self.area[~hidden].sum())
         a = self.area[v]
         t = self.thickness[v]
         va = float(a.sum())
         if va <= 0:
             nan = float("nan")
-            return Statistics(nan, nan, nan, total, 0.0, 0.0, 0.0, 0.0,
+            return Statistics(nan, nan, nan, total, 0.0, excluded, 0.0, 0.0, 0.0,
                               [(lab, b0, b1, 0.0) for b0, b1, lab in THICKNESS_BANDS],
                               len(self))
         ratio = lambda m: float(a[m].sum() / va)
@@ -189,6 +213,7 @@ class ThicknessResultSet:
             mean=float((t * a).sum() / va),
             total_area=total,
             valid_ratio=va / total if total > 0 else 0.0,
+            excluded_ratio=excluded,
             thin_ratio=ratio(t < lo),
             normal_ratio=ratio((t >= lo) & (t <= hi)),
             thick_ratio=ratio(t > hi),
@@ -201,6 +226,7 @@ class ThicknessResultSet:
         "solid_id", "face_id", "triangle_id", "uv", "position", "normal", "area",
         "thickness", "opposite_point", "opposite_face_id", "sphere_center",
         "sphere_radius", "method", "status", "estimated_error", "mesh_points", "mesh_cells",
+        "sharp_edge_distance",
     ]
 
     def save_npz(self, path: str | Path) -> None:
@@ -216,7 +242,7 @@ class ThicknessResultSet:
     def load_npz(cls, path: str | Path) -> "ThicknessResultSet":
         import json
         with np.load(path, allow_pickle=False) as z:
-            arrays = {k: z[k] for k in cls._ARRAYS}
+            arrays = {k: z[k] for k in cls._ARRAYS if k in z.files}  # older files lack new arrays
             cfg = AnalysisConfig.from_dict(json.loads(str(z["config"])))
             src = str(z["source"])
         return cls(**arrays, config=cfg, source=src)
