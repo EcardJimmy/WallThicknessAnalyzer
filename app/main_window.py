@@ -13,16 +13,19 @@ from PySide6.QtWidgets import (QDockWidget, QFileDialog, QMainWindow, QMessageBo
                                QPushButton)
 
 from analysis.base_engine import AnalysisCancelled
+from analysis.section import Section, compute_section
 from analysis.thickness_engine import LoadedModel, ThicknessEngine
 from core.mesh_generator import tessellate
 from data.thickness_result import ThicknessResultSet
 from reports.csv_exporter import export_csv
+from reports.dxf_exporter import export_section_dxf
 from viewer.color_scale import ColorScale, auto_range
 from viewer.vtk_viewer import ThicknessViewer
 
 from .analysis_panel import AnalysisPanel
 from .icons import icon
 from .ribbon import Ribbon
+from .section_view import SectionView
 from .model_tree import ModelTree
 from .statistics_panel import StatisticsPanel
 
@@ -47,6 +50,10 @@ class _Job(QObject):
         except Exception as exc:  # noqa: BLE001 - reported to the user
             traceback.print_exc()
             self.failed.emit(f"{type(exc).__name__}: {exc}")
+
+
+class _SectionSignal(QObject):
+    ready = Signal(object)  # (seq, Section | Exception, caption)
 
 
 class MainWindow(QMainWindow):
@@ -74,6 +81,36 @@ class MainWindow(QMainWindow):
         self._dock(self.panel, "WALL THICKNESS", Qt.RightDockWidgetArea)
         self._dock(self.stats, "STATISTICS", Qt.BottomDockWidgetArea)
         self._docks_sized = False
+
+        # Sections: computed off the GUI thread, newest request wins.
+        from concurrent.futures import ThreadPoolExecutor
+        self.sections = self.panel.sections
+        self.section_view = SectionView(self.scale)
+        self.section_dock = QDockWidget("SECTION VIEW", self)
+        self.section_dock.setObjectName("SECTION VIEW")
+        self.section_dock.setWidget(self.section_view)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.section_dock)
+        self.section_dock.setFloating(True)
+        self.section_dock.resize(760, 540)
+        self.section_dock.hide()
+        self._section: Optional[Section] = None
+        self._section_seq = 0
+        self._section_shown_once = False
+        self._from_widget = False
+        self._section_pool = ThreadPoolExecutor(max_workers=1)
+        self._section_signal = _SectionSignal()
+        self._section_signal.ready.connect(self._on_section_ready)
+        self._section_timer = QTimer(self)
+        self._section_timer.setSingleShot(True)
+        self._section_timer.setInterval(150)
+        self._section_timer.timeout.connect(self._compute_section)
+        self.sections.planeChanged.connect(self._section_plane_changed)
+        self.sections.displayChanged.connect(self._section_display_changed)
+        self.sections.dragToggled.connect(self._section_drag)
+        self.sections.lookRequested.connect(self._section_look)
+        self.sections.viewRequested.connect(self._show_section_view)
+        self.sections.exportRequested.connect(self.export_dxf)
+        self.sections.set_available(False, "Open a CAD model first")
 
         self.tree.selectionTextChanged.connect(self.panel.set_selection_text)
         self.panel.displayChanged.connect(self._display_changed)
@@ -130,9 +167,14 @@ class MainWindow(QMainWindow):
         self.save_action = action("Save result…", "save", self.save_result, "Ctrl+S", enabled=False)
         self.run_action = action("Run wall thickness", "run", self.run_analysis, "F5", enabled=False)
         self.cancel_action = action("Cancel", "cancel", self._cancel, enabled=False)
-        sec = action("Section (V0.4)", "section", lambda: None, enabled=False,
-                     tip="Section analysis is planned for V0.4")
+        sec = action("Section", "section", self.panel.sections.enable.setChecked, checkable=True,
+                     enabled=False, tip="Section plane and section thickness")
+        self.panel.sections.enable.toggled.connect(sec.setChecked)
+        self.section_action = sec
+        sec_view = action("2D section view", "front", self._show_section_view, enabled=False)
+        self.section_view_action = sec_view
         self.export_action = action("Export CSV…", "csv", self.export_csv, enabled=False)
+        self.dxf_action = action("Export section DXF…", "csv", self.export_dxf, enabled=False)
 
         fit = action("Fit", "fit", self.viewer.fit, "F")
         home = action("Home (isometric)", "home", self.viewer.view_iso, "R")
@@ -160,9 +202,9 @@ class MainWindow(QMainWindow):
         page = rb.add_tab("ANALYSIS")
         page.add_group("FILE", [open_a, load_a, self.save_action])
         page.add_group("ANALYZE", [self.run_action, self.cancel_action])
-        page.add_group("INSPECT", [onfly, sphere, sec])
+        page.add_group("INSPECT", [onfly, sphere, None, sec, sec_view])
         page.add_group("DISPLAY", [smooth, edges, transp])
-        page.add_group("EXPORT", [self.export_action])
+        page.add_group("EXPORT", [self.export_action, self.dxf_action])
         page = rb.add_tab("VIEW")
         page.add_group("ORIENT", [home, front, top, right])
         page.add_group("CAMERA", [fit, persp])
@@ -252,6 +294,11 @@ class MainWindow(QMainWindow):
         for a in (self.export_action, self.save_action):
             a.setEnabled(False)
         self.run_action.setEnabled(model.topo.n_solids > 0)
+        if mesh is not None:
+            self.sections.set_available(True)
+            self.section_action.setEnabled(True)
+            self.sections.set_bounds(self.viewer.bounds)
+            self._section_plane_changed()
         notes = model.validation.messages + model.warnings
         self.setWindowTitle(f"Wall Thickness Analyzer V0.1 — {Path(path).name}")
         self.statusBar().showMessage(
@@ -308,8 +355,15 @@ class MainWindow(QMainWindow):
         self.panel.colors.update_histogram(ratios)
 
     def _auto_range(self, emit: bool = True) -> None:
-        """Fit the level range to the 2-98 % area quantiles of the visible valid thickness."""
+        """Fit the level range to the 2-98 % area quantiles of the visible valid thickness
+        (of the section when there is no analysis result)."""
         if self.result is None:
+            sec = self._section
+            if sec is not None and not sec.empty:
+                ok = ~sec.limited
+                rng = auto_range(sec.thickness[ok], sec.weight[ok])
+                if rng is not None:
+                    self.panel.colors.set_range(*rng, emit=emit)
             return
         opts = self.panel.display_options()
         r = self.result
@@ -334,6 +388,9 @@ class MainWindow(QMainWindow):
             self._sync_auto_range()
             self.viewer.refresh()
             self._update_statistics()
+        else:
+            self.viewer.show_section(self._section)  # colour scale changed
+        self.section_view.refresh_colors()
 
     def _on_pick(self, sid: Optional[int]) -> None:
         if sid is None or self.result is None:
@@ -342,6 +399,99 @@ class MainWindow(QMainWindow):
         opts = self.panel.display_options()
         hidden = bool(self.result.near_sharp_edge(opts.no_sharp_edge_distance, opts.no_sharp_edge_concave)[sid])
         self.stats.set_pick(self.result.record(sid), hidden)
+
+    # ---------------------------------------------------------------- sections
+    def _section_plane_changed(self) -> None:
+        sp = self.sections
+        active = sp.active and self.model is not None
+        self.section_view_action.setEnabled(active)
+        self.dxf_action.setEnabled(active)
+        if not active:
+            self._section_seq += 1  # drop pending results
+            self._section_timer.stop()
+            self._section = None
+            self.viewer.set_clip(None)
+            self.viewer.set_plane_widget(None)
+            self.viewer.show_section(None)
+            self.section_view.set_section(None)
+            sp.set_section(None)
+            return
+        plane = sp.plane()
+        self.viewer.set_clip(plane if sp.clip.isChecked() else None, sp.flip.isChecked())
+        if sp.drag.isChecked() and not self._from_widget:
+            self.viewer.set_plane_widget(plane, self._on_plane_widget)
+        sp.set_section(None, busy=True)
+        self._section_timer.start()
+        if not self._section_shown_once:
+            self._section_shown_once = True
+            self._show_section_view()
+
+    def _compute_section(self) -> None:
+        if not self.sections.active or self.model is None:
+            return
+        self._section_seq += 1
+        seq, shape, plane = self._section_seq, self.model.shape, self.sections.plane()
+        caption = self.sections.caption()
+
+        def job():
+            try:
+                res = compute_section(shape, plane)
+            except Exception as exc:  # noqa: BLE001 - reported in the status bar
+                traceback.print_exc()
+                res = exc
+            self._section_signal.ready.emit((seq, res, caption))
+
+        self._section_pool.submit(job)
+
+    def _on_section_ready(self, payload) -> None:
+        seq, sec, caption = payload
+        if seq != self._section_seq or not self.sections.active:
+            return  # a newer plane was requested meanwhile
+        if isinstance(sec, Exception):
+            self.sections.set_section(None)
+            self.statusBar().showMessage(f"Section failed: {sec}")
+            return
+        self._section = sec
+        if self.result is None and self.panel.colors.auto_range:
+            self._auto_range(emit=False)
+        self.viewer.section_labels = self.sections.labels.isChecked()
+        self.viewer.show_section(sec)
+        self.section_view.set_section(sec, caption, self.sections.axis_names())
+        self.sections.set_section(sec)
+
+    def _section_display_changed(self) -> None:
+        self.viewer.section_labels = self.sections.labels.isChecked()
+        self.viewer.show_section(self._section)
+
+    def _section_drag(self, on: bool) -> None:
+        self.viewer.set_plane_widget(self.sections.plane() if on and self.sections.active else None,
+                                     self._on_plane_widget)
+
+    def _on_plane_widget(self, normal, origin) -> None:
+        self._from_widget = True
+        try:
+            self.sections.set_from_widget(normal, origin)
+        finally:
+            self._from_widget = False
+
+    def _section_look(self) -> None:
+        plane = self.sections.plane()
+        if plane is not None:
+            self.viewer.look_at_section(plane, self.sections.flip.isChecked())
+
+    def _show_section_view(self) -> None:
+        self.section_dock.show()
+        self.section_dock.raise_()
+
+    def export_dxf(self) -> None:
+        sec = self._section
+        if sec is None or sec.empty:
+            QMessageBox.information(self, "Export DXF", "No section to export: enable Section first.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export section DXF", "section.dxf", "DXF (*.dxf)")
+        if path:
+            export_section_dxf(sec, path, self.sections.caption())
+            self.statusBar().showMessage(f"Exported {path}")
 
     def export_csv(self) -> None:
         if self.result is None:
@@ -369,6 +519,12 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Load result", str(exc))
             return
         self.viewer.clear_model()
+        self.model = None
+        self.tree.clear()
+        self.tree._model = None
+        self.run_action.setEnabled(False)
+        self.sections.set_available(False, "Sections need the CAD model: open the STEP file")
+        self.section_action.setEnabled(False)
         self._analysed(result, 0.0)
         self.viewer.view_iso()
         self.statusBar().showMessage(f"Loaded result {path} ({len(result):,} samples)")
@@ -379,5 +535,6 @@ class MainWindow(QMainWindow):
         if self._thread is not None:
             self._thread.quit()
             self._thread.wait()
+        self._section_pool.shutdown(wait=False, cancel_futures=True)
         self.viewer.close()
         super().closeEvent(event)

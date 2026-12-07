@@ -11,6 +11,7 @@ from viewer.color_scale import ColorScale
 from viewer.vtk_viewer import DisplayOptions
 
 from .color_panel import ColorPanel
+from .section_panel import SectionPanel
 
 PRESET_LABELS = {"quick": "快速 Quick", "standard": "標準 Standard", "fine": "精細 Fine", "high": "高精度 High"}
 
@@ -38,7 +39,8 @@ class AnalysisPanel(QTabWidget):
         self.colors = ColorPanel(scale)
         self.colors.scaleChanged.connect(self.scaleChanged)
         self.addTab(self.colors, "Colors")
-        self.addTab(self._sections_tab(), "Sections")
+        self.sections = SectionPanel()
+        self.addTab(self.sections, "Sections")
 
     # ----------------------------------------------------------------- Inputs
     def _inputs_tab(self) -> QWidget:
@@ -209,17 +211,6 @@ class AnalysisPanel(QTabWidget):
         self.no_sharp_edge_concave.setEnabled(False)
         self.opacity.setValue(50)
         self._display_changed()
-
-    # --------------------------------------------------------------- Sections
-    def _sections_tab(self) -> QWidget:
-        w = QWidget()
-        v = QVBoxLayout(w)
-        lab = QLabel("Section planes (XY / YZ / XZ / arbitrary), section thickness and DXF "
-                     "export are planned for V0.4.")
-        lab.setWordWrap(True)
-        v.addWidget(lab)
-        v.addStretch(1)
-        return w
 
     # ---------------------------------------------------------------- getters
     def set_selection_text(self, text: str) -> None:

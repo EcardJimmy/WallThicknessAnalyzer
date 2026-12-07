@@ -11,6 +11,9 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QVBoxLayout, QWidget
 
+import vtk
+
+from analysis.section import Section, SectionPlane
 from core.mesh_generator import TriMesh
 from data.thickness_result import ThicknessResult, ThicknessResultSet
 
@@ -25,6 +28,10 @@ GRID_MINOR = "#414856"
 GRID_MAJOR = "#586276"
 EDGE_COLOR = "#0d1016"
 TEXT = "#d5d8df"
+CAP_COLOR = "#3d6b58"
+PLANE_COLOR = "#4a9eff"
+# Actors cut by the section plane (thickness display and the plain model).
+CLIPPED = ("model", "edges", "result", "rest", "focus", "na")
 
 
 def _nice_step(x: float) -> float:
@@ -133,6 +140,12 @@ class ThicknessViewer(QWidget):
         self._actors: dict[str, object] = {}
         self.options = DisplayOptions()
         self.scale = ColorScale()
+        # Section: GPU clipping plane (instant while dragging) and the section actors.
+        self._clip_plane = vtk.vtkPlane()
+        self._clip_on = False
+        self._section: Optional[Section] = None
+        self.section_labels = True
+        self._plane_widget = None
 
     # ------------------------------------------------------------- internals
     def _add_mesh(self, mesh, **kw):
@@ -140,6 +153,16 @@ class ThicknessViewer(QWidget):
         while the camera was not set programmatically, which would undo the
         user's zoom on every hover/refresh)."""
         return self.plotter.add_mesh(mesh, reset_camera=False, **kw)
+
+    def _apply_clip(self) -> None:
+        for key in CLIPPED:
+            actor = self._actors.get(key)
+            if actor is None:
+                continue
+            mapper = actor.GetMapper()
+            mapper.RemoveAllClippingPlanes()
+            if self._clip_on:
+                mapper.AddClippingPlane(self._clip_plane)
 
     def _remove(self, *names: str) -> None:
         for n in names:
@@ -192,6 +215,8 @@ class ThicknessViewer(QWidget):
             self._mesh_poly, color=NEUTRAL_COLOR, smooth_shading=False, render=False)
         self._add_edges()
         self._set_scene(self._mesh_poly.bounds)
+        self._section = None
+        self._apply_clip()
         self.picking.set_pickable([])
         self.view_iso()
 
@@ -201,6 +226,8 @@ class ThicknessViewer(QWidget):
         self._remove("grid_minor", "grid_major")
         self._mesh_poly = self._edges = self._bounds = None
         self._result = self._result_poly = self._smooth_poly = None
+        self._section = None
+        self.set_clip(None)
 
     def show_result(self, result: ThicknessResultSet) -> None:
         self._result = result
@@ -266,9 +293,99 @@ class ThicknessViewer(QWidget):
                     part, opacity=1.0 if opts.focus_active else opacity, render=False, **color_args)
 
         self._add_edges()
+        self._apply_clip()
+        self._draw_section()
         self.picking.on_the_fly = opts.on_the_fly
         self.picking.set_pickable([self._actors.get(k) for k in ("result", "focus", "na", "rest")])
         self.plotter.render()
+
+    # ---------------------------------------------------------------- section
+    @property
+    def bounds(self) -> Optional[tuple]:
+        return self._bounds
+
+    def set_clip(self, plane: Optional[SectionPlane], flip: bool = False) -> None:
+        """Cut the model at ``plane`` (None: no cut). Keeps the side opposite
+        to the plane normal, or the normal side with ``flip``."""
+        self._clip_on = plane is not None
+        if plane is not None:
+            self._clip_plane.SetOrigin(*plane.origin)
+            self._clip_plane.SetNormal(*(plane.normal if flip else -plane.normal))  # normal: kept side
+        self._apply_clip()
+        self.plotter.render()
+
+    def show_section(self, section: Optional[Section]) -> None:
+        self._section = section
+        self._draw_section()
+        self.plotter.render()
+
+    def _draw_section(self) -> None:
+        self._remove("sec_contour", "sec_cap", "sec_labels", "sec_lines")
+        sec = self._section
+        if sec is None or sec.empty:
+            return
+        pts3 = sec.points3d()
+        lines = []
+        for sl, closed in zip(sec.loop_slices, sec.closed):
+            idx = list(range(sl.start, sl.stop)) + ([sl.start] if closed else [])
+            lines += [len(idx)] + idx
+        contour = pv.PolyData(pts3, lines=np.array(lines))
+        contour.point_data["thickness"] = sec.thickness.astype(np.float32)
+        lut = self.scale.lookup_table()
+        self._actors["sec_contour"] = self._add_mesh(
+            contour, scalars="thickness", cmap=lut, clim=lut.scalar_range, nan_color=self.scale.na_color,
+            line_width=3.5, lighting=False, show_scalar_bar=False, pickable=False, render=False)
+
+        # Cap: the section area, nudged to the kept side so the contour stays on top.
+        tri = vtk.vtkContourTriangulator()
+        tri.SetInputData(pv.PolyData(pts3, lines=np.array(lines)))
+        tri.Update()
+        cap = pv.wrap(tri.GetOutput())
+        if cap.n_points:
+            ext = float(np.ptp(pts3, axis=0).max()) or 1.0
+            keep = np.array(self._clip_plane.GetNormal()) if self._clip_on else -sec.plane.normal
+            cap.points = cap.points + keep * 1e-3 * ext
+            self._actors["sec_cap"] = self._add_mesh(cap, color=CAP_COLOR, lighting=True, pickable=False,
+                                                     render=False)
+
+        if self.section_labels and sec.annotations:
+            idx = np.array(sec.annotations)
+            p3 = sec.plane.to3d(sec.points[idx])
+            q3 = sec.plane.to3d(sec.contact[idx])
+            segs = np.empty((2 * len(idx), 3))
+            segs[0::2], segs[1::2] = p3, q3
+            self._actors["sec_lines"] = self._add_mesh(
+                pv.line_segments_from_points(segs), color="#ffffff", line_width=2, lighting=False,
+                pickable=False, render=False)
+            self._actors["sec_labels"] = self.plotter.add_point_labels(
+                0.5 * (p3 + q3), [f"{sec.thickness[i]:.2f}" for i in idx], font_size=13,
+                text_color="#ffffff", shape_color="#23262e", shape_opacity=0.85, margin=4,
+                show_points=False, always_visible=True, pickable=False, reset_camera=False, render=False)
+
+    def set_plane_widget(self, plane: Optional[SectionPlane],
+                         on_change: Optional[Callable[[np.ndarray, np.ndarray], None]] = None) -> None:
+        """Show (plane given) or hide the draggable plane; ``on_change(normal, origin)``."""
+        if plane is None:
+            if self._plane_widget is not None:
+                self.plotter.clear_plane_widgets()
+                self._plane_widget = None
+                self.plotter.render()
+            return
+        if self._plane_widget is None and self._bounds is not None:
+            self._plane_widget = self.plotter.add_plane_widget(
+                lambda n, o: on_change(np.array(n), np.array(o)) if on_change else None,
+                normal=tuple(plane.normal), origin=tuple(plane.origin), bounds=self._bounds, factor=1.15,
+                color=PLANE_COLOR, implicit=True, outline_translation=False, normal_rotation=True,
+                interaction_event="always", test_callback=False)
+        elif self._plane_widget is not None:
+            self._plane_widget.SetNormal(*plane.normal)
+            self._plane_widget.SetOrigin(*plane.origin)
+        self.plotter.render()
+
+    def look_at_section(self, plane: SectionPlane, flip: bool = False) -> None:
+        """Look straight at the cut face (from the removed side)."""
+        n = -plane.normal if flip else plane.normal
+        self._look(-n, plane.v)
 
     def set_edges(self, mesh: TriMesh) -> None:
         self._edges = face_boundary_lines(mesh)
