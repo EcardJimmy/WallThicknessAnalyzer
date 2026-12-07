@@ -31,6 +31,10 @@ TEXT = "#d5d8df"
 CAP_COLOR = "#3d6b58"
 PLANE_COLOR = "#4a9eff"
 PREVIEW_COLOR = "#e6e9ef"
+MARK_COLOR = "#ffffff"
+MARK_BOX = "#23262e"
+MARK_POINT = "#ff3b30"
+MARK_OFFSET = (28, 34)  # label box offset from the marked point, px
 # Actors cut by the section plane (thickness display and the plain model).
 CLIPPED = ("model", "edges", "result", "rest", "focus", "na")
 
@@ -156,7 +160,9 @@ class ThicknessViewer(QWidget):
         self.view_bar.setAttribute(Qt.WA_NativeWindow)  # stay above the native GL window
 
         self._on_pick = on_pick
-        self.picking = PickingManager(self.plotter, self._handle_pick)
+        self.picking = PickingManager(self.plotter, self._handle_pick, self._handle_mark)
+        self._marks: list[tuple[int, np.ndarray]] = []  # (sample id, picked point)
+        self.on_marks_changed: Optional[Callable[[int], None]] = None
         self._mesh_poly: Optional[pv.PolyData] = None
         self._edges: Optional[pv.PolyData] = None
         self._result: Optional[ThicknessResultSet] = None
@@ -235,6 +241,7 @@ class ThicknessViewer(QWidget):
         self._result_poly = None
         self._smooth_poly = None
         self._remove_all()
+        self.clear_marks(render=False)
         self._mesh_poly = mesh_to_polydata(mesh)
         self._edges = face_boundary_lines(mesh)
         self._actors["model"] = self._add_mesh(
@@ -248,6 +255,7 @@ class ThicknessViewer(QWidget):
 
     def clear_model(self) -> None:
         """Forget the displayed model (e.g. before showing a result loaded from file)."""
+        self.clear_marks(render=False)
         self._remove_all()
         self._remove("grid_minor", "grid_major")
         self._mesh_poly = self._edges = self._bounds = None
@@ -256,6 +264,8 @@ class ThicknessViewer(QWidget):
         self.set_clip(None)
 
     def show_result(self, result: ThicknessResultSet) -> None:
+        if result is not self._result:
+            self.clear_marks(render=False)
         self._result = result
         self._result_poly = result_to_polydata(result)
         self._smooth_poly = None  # built on first smooth display
@@ -321,6 +331,7 @@ class ThicknessViewer(QWidget):
         self._add_edges()
         self._apply_clip()
         self._draw_section()
+        self._draw_marks()
         self.picking.on_the_fly = opts.on_the_fly
         self.picking.set_pickable([self._actors.get(k) for k in ("result", "focus", "na", "rest")])
         self.plotter.render()
@@ -520,6 +531,119 @@ class ThicknessViewer(QWidget):
             contact_points(rec), color="#ff3b30", point_size=10,
             render_points_as_spheres=True, pickable=False, render=False)
         self.plotter.render()
+
+    # ------------------------------------------------------------------ marks
+    def set_mark_mode(self, on: bool) -> None:
+        """Click the model to pin a thickness label at the clicked point."""
+        self.picking.mark_mode = on
+
+    @property
+    def marks(self) -> list[tuple[int, np.ndarray]]:
+        return list(self._marks)
+
+    def _handle_mark(self, sid: int, point: np.ndarray) -> None:
+        self.add_mark(sid, point)
+
+    def add_mark(self, sid: int, point) -> None:
+        if self._result is None:
+            return
+        self._marks.append((int(sid), np.asarray(point, float)))
+        self._draw_marks()
+        self.plotter.render()
+        if self.on_marks_changed:
+            self.on_marks_changed(len(self._marks))
+
+    def remove_last_mark(self) -> None:
+        if self._marks:
+            self._marks.pop()
+            self._draw_marks()
+            self.plotter.render()
+            if self.on_marks_changed:
+                self.on_marks_changed(len(self._marks))
+
+    def clear_marks(self, render: bool = True) -> None:
+        had = bool(self._marks)
+        self._marks = []
+        self._draw_marks()
+        if render:
+            self.plotter.render()
+        if had and self.on_marks_changed:
+            self.on_marks_changed(0)
+
+    def mark_text(self, sid: int, point: np.ndarray) -> str:
+        t = self._result.thickness[sid]
+        tt = f"{t:.3f} mm" if np.isfinite(t) else "N/A"
+        x, y, z = point
+        return f"t = {tt}\nX = {x:.2f} mm\nY = {y:.2f} mm\nZ = {z:.2f} mm"
+
+    def _draw_marks(self) -> None:
+        """Marked points with a framed label and a leader line (CATIA style).
+        Labels are 2D: they keep their size and stay readable from any side."""
+        self._remove(*[k for k in self._actors if k.startswith("mark")])
+        if not self._marks or self._result is None:
+            return
+        pts = np.array([p for _, p in self._marks])
+        self._actors["mark_pts"] = self._add_mesh(
+            pv.PolyData(pts), color=MARK_POINT, point_size=9, render_points_as_spheres=True,
+            lighting=False, pickable=False, render=False)
+        white = pv.Color(MARK_COLOR).float_rgb
+        for k, (sid, p) in enumerate(self._marks):
+            text = vtk.vtkTextActor()
+            text.SetInput("\n".join(f" {s} " for s in self.mark_text(sid, p).split("\n")))
+            tp = text.GetTextProperty()
+            tp.SetFontSize(13)
+            tp.SetFontFamilyToArial()
+            tp.ShadowOff()
+            tp.SetJustificationToLeft()
+            tp.SetVerticalJustificationToBottom()
+            tp.SetColor(white)
+            tp.SetBackgroundColor(pv.Color(MARK_BOX).float_rgb)
+            tp.SetBackgroundOpacity(0.85)
+            tp.FrameOn()
+            tp.SetFrameColor(white)
+            tp.SetFrameWidth(1)
+            text.SetPickable(False)
+            # Leader: two display points, updated before every render.
+            lp = vtk.vtkPoints()
+            lp.SetNumberOfPoints(2)
+            line = vtk.vtkPolyData()
+            line.SetPoints(lp)
+            cells = vtk.vtkCellArray()
+            cells.InsertNextCell(2, [0, 1])
+            line.SetLines(cells)
+            mapper = vtk.vtkPolyDataMapper2D()
+            mapper.SetInputData(line)
+            leader = vtk.vtkActor2D()
+            leader.SetMapper(mapper)
+            leader.GetProperty().SetColor(white)
+            leader.GetProperty().SetLineWidth(1.2)
+            leader.SetPickable(False)
+            ren = self.plotter.renderer
+            ren.AddActor2D(leader)
+            ren.AddActor2D(text)
+            self._actors[f"mark_lead_{k}"] = leader
+            self._actors[f"mark_text_{k}"] = text
+        if getattr(self, "_mark_obs", None) is None:
+            self._mark_obs = self.plotter.renderer.AddObserver("StartEvent", self._place_marks)
+        self._place_marks()
+
+    def _place_marks(self, *_) -> None:
+        """Put each label at a fixed pixel offset from its projected point."""
+        ren = self.plotter.renderer
+        for k, (_, p) in enumerate(self._marks):
+            text = self._actors.get(f"mark_text_{k}")
+            leader = self._actors.get(f"mark_lead_{k}")
+            if text is None or leader is None:
+                continue
+            ren.SetWorldPoint(*p, 1.0)
+            ren.WorldToDisplay()
+            x, y, _ = ren.GetDisplayPoint()
+            bx, by = x + MARK_OFFSET[0], y + MARK_OFFSET[1]
+            text.SetPosition(bx, by)
+            lp = leader.GetMapper().GetInput().GetPoints()
+            lp.SetPoint(0, x, y, 0)
+            lp.SetPoint(1, bx, by, 0)  # lower-left corner of the label box
+            lp.Modified()
 
     # ------------------------------------------------------------------ misc
     def fit(self) -> None:

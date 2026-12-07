@@ -61,6 +61,13 @@ _SVG = {
                     '<rect x="9" y="9" width="11" height="11" fill="{B}" opacity=".55"/>',
     "measure": '<path d="M3 16 16 3l5 5L8 21z" fill="none" stroke="{L}" stroke-width="1.5" '
                'stroke-linejoin="round"/><path d="M7 12l2 2M10 9l2 2M13 6l2 2" stroke="{O}" stroke-width="1.4"/>',
+    "mark": '<path d="M4 20 10 14" stroke="{L}" stroke-width="1.5"/><path d="M4 17l3 3M7 17l-3 3" '
+            'stroke="{R}" stroke-width="1.8"/><rect x="10" y="4" width="11" height="9" rx="1" fill="none" '
+            'stroke="{L}" stroke-width="1.5"/><path d="M12.5 7h6M12.5 10h4" stroke="{O}" stroke-width="1.4"/>',
+    "clear_marks": '<rect x="9" y="4" width="11" height="9" rx="1" fill="none" stroke="{L}" '
+                   'stroke-width="1.5"/><path d="M4 20 9 15" stroke="{L}" stroke-width="1.5"/>'
+                   '<circle cx="8" cy="16.5" r="5" fill="#1f232c" stroke="{R}" stroke-width="1.6"/>'
+                   '<path d="M6 14.5l4 4M10 14.5l-4 4" stroke="{R}" stroke-width="1.6"/>',
     "workspace": '<path d="M12 2.5 21 7.5v9L12 21.5 3 16.5v-9z" fill="none" stroke="{L}" stroke-width="1.4" '
                  'stroke-linejoin="round"/><path d="M3 7.5 12 12.5l9-5M12 12.5v9" fill="none" stroke="{L}" '
                  'stroke-width="1.2"/><path d="M12 12.5v9" stroke="{O}" stroke-width="2.6"/>',

@@ -209,12 +209,21 @@ class MainWindow(QMainWindow):
         sphere = mirror("Display sphere", "sphere", p.display_sphere)
         transp = mirror("Transparency", "transparency", p.transparency)
         onfly = mirror("On the fly", "measure", p.on_the_fly, "Query thickness under the cursor")
+        self.mark_action = action("Mark thickness", "mark", self._mark_mode, "M", enabled=False,
+                                  checkable=True,
+                                  tip="Click the model to pin a thickness label at the clicked point")
+        self.clear_marks_action = action("Clear marks", "clear_marks", self.viewer.clear_marks,
+                                         enabled=False, tip="Remove all thickness marks")
+        self.undo_mark_action = action("Undo last mark", "clear_marks", self.viewer.remove_last_mark,
+                                       "Ctrl+Z", enabled=False)
+        self.viewer.on_marks_changed = self._marks_changed
 
         rb = Ribbon("THICKNESS", "workspace")
         page = rb.add_tab("ANALYSIS")
         page.add_group("FILE", [open_a, load_a, self.save_action])
         page.add_group("ANALYZE", [self.run_action, self.cancel_action])
-        page.add_group("INSPECT", [onfly, sphere, None, sec, sec_view])
+        page.add_group("INSPECT", [onfly, sphere, None, self.mark_action, self.clear_marks_action, None,
+                                   sec, sec_view])
         page.add_group("DISPLAY", [smooth, edges, transp])
         page.add_group("EXPORT", [self.export_action, self.dxf_action])
         page = rb.add_tab("VIEW")
@@ -305,6 +314,8 @@ class MainWindow(QMainWindow):
         self.panel.colors.update_histogram(None)
         for a in (self.export_action, self.save_action):
             a.setEnabled(False)
+        self.mark_action.setChecked(False)
+        self.mark_action.setEnabled(False)
         self.run_action.setEnabled(model.topo.n_solids > 0)
         if mesh is not None:
             self.sections.set_available(True)
@@ -345,7 +356,7 @@ class MainWindow(QMainWindow):
         self._sync_auto_range()
         self.viewer.show_result(result)
         self._update_statistics()
-        for a in (self.export_action, self.save_action):
+        for a in (self.export_action, self.save_action, self.mark_action):
             a.setEnabled(True)
         self.statusBar().showMessage(f"Analysis done: {len(result):,} samples in {seconds:.1f} s")
 
@@ -411,6 +422,19 @@ class MainWindow(QMainWindow):
         opts = self.panel.display_options()
         hidden = bool(self.result.near_sharp_edge(opts.no_sharp_edge_distance, opts.no_sharp_edge_concave)[sid])
         self.stats.set_pick(self.result.record(sid), hidden)
+
+    # ------------------------------------------------------------------ marks
+    def _mark_mode(self, on: bool) -> None:
+        self.viewer.set_mark_mode(on)
+        if on:
+            self.statusBar().showMessage("Mark thickness: click the model to pin a label "
+                                         "(drag still rotates; Ctrl+Z removes the last mark)")
+        else:
+            self.statusBar().clearMessage()
+
+    def _marks_changed(self, n: int) -> None:
+        self.clear_marks_action.setEnabled(n > 0)
+        self.undo_mark_action.setEnabled(n > 0)
 
     # ---------------------------------------------------------------- sections
     def _section_plane_changed(self) -> None:

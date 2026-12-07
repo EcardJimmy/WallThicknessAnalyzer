@@ -55,6 +55,7 @@ print(result.record(0))                 # 規格 §9.1 ThicknessResult
 | 色階：預設 20 層均分（範圍預設 Auto：依可見有效區 2–98% 面積自動設定，取消勾選可手動輸入）或 §8 DFM 七段（自訂分界與顏色）；Discrete / Smooth、圖例 | ✅ |
 | Focus 上下限篩選、透明度 | ✅ |
 | On the fly 滑鼠查詢、內切球顯示 | ✅ |
+| 點選標示肉厚（Mark thickness：點擊模型釘上 t / X / Y / Z 標籤，Ctrl+Z 撤銷、Clear marks 清除） | ✅ |
 | 統計（面積加權）、各色階面積比例 | ✅ |
 | CSV 匯出、結果 NPZ 存取、CLI | ✅ |
 | Hybrid、DFM、HTML/PDF 報告 | V0.5 |
