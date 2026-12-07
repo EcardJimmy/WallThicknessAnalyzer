@@ -91,7 +91,7 @@ class MainWindow(QMainWindow):
         self.section_dock.setWidget(self.section_view)
         self.addDockWidget(Qt.RightDockWidgetArea, self.section_dock)
         self.section_dock.setFloating(True)
-        self.section_dock.resize(760, 540)
+        self.section_dock.resize(480, 380)
         self.section_dock.hide()
         self._section: Optional[Section] = None
         self._section_seq = 0
@@ -429,6 +429,7 @@ class MainWindow(QMainWindow):
             return
         plane = sp.plane()
         self.viewer.set_clip(plane if sp.clip.isChecked() else None, sp.flip.isChecked())
+        self.viewer.preview_section(plane)  # follows the drag; exact section replaces it
         if sp.drag.isChecked() and not self._from_widget:
             self.viewer.set_plane_widget(plane, self._on_plane_widget)
         sp.set_section(None, busy=True)

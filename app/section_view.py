@@ -28,7 +28,7 @@ class SectionView(QWidget):
         self.caption = ""
         self.axis_names = ("u", "v")
         self.setMouseTracking(True)
-        self.setMinimumSize(320, 240)
+        self.setMinimumSize(260, 200)
         self._zoom = 1.0
         self._pan = QPointF(0, 0)
         self._drag: Optional[QPointF] = None

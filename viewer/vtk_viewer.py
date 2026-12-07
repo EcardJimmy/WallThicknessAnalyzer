@@ -30,6 +30,7 @@ EDGE_COLOR = "#0d1016"
 TEXT = "#d5d8df"
 CAP_COLOR = "#3d6b58"
 PLANE_COLOR = "#4a9eff"
+PREVIEW_COLOR = "#e6e9ef"
 # Actors cut by the section plane (thickness display and the plain model).
 CLIPPED = ("model", "edges", "result", "rest", "focus", "na")
 
@@ -66,6 +67,30 @@ def ground_grid(bounds, extent: float = 1.2):
                 pts += [(a[0], a[1], z0), (b[0], b[1], z0)]
         out.append(pv.PolyData(np.array(pts, float), lines=np.array(lines).ravel()))
     return out  # [minor, major]
+
+
+def _merge_points(poly: pv.PolyData, rel_tol: float = 1e-7) -> pv.PolyData:
+    """Merge coincident points of a line set (keeps its lines)."""
+    if poly.n_points == 0:
+        return poly
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    pts = np.asarray(poly.points)
+    tol = rel_tol * (float(np.ptp(pts, axis=0).max()) or 1.0) + 1e-9
+    pairs = cKDTree(pts).query_pairs(tol, output_type="ndarray")
+    n = len(pts)
+    g = coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1]) if len(pairs) else ([], [])), shape=(n, n))
+    k, label = connected_components(g, directed=False)
+    first = np.full(k, -1)
+    first[label[::-1]] = np.arange(n)[::-1]
+    lines = np.asarray(poly.lines).copy()
+    i = 0
+    while i < len(lines):  # cell array: [count, ids...]
+        c = lines[i]
+        lines[i + 1:i + 1 + c] = label[lines[i + 1:i + 1 + c]]
+        i += c + 1
+    return pv.PolyData(pts[first], lines=lines)
 
 
 class ViewBar(QFrame):
@@ -146,6 +171,7 @@ class ThicknessViewer(QWidget):
         self._section: Optional[Section] = None
         self.section_labels = True
         self._plane_widget = None
+        self._preview: Optional[tuple] = None  # (contour, cap) cut from the display mesh
 
     # ------------------------------------------------------------- internals
     def _add_mesh(self, mesh, **kw):
@@ -316,12 +342,56 @@ class ThicknessViewer(QWidget):
 
     def show_section(self, section: Optional[Section]) -> None:
         self._section = section
+        self._preview = None
+        self._draw_section()
+        self.plotter.render()
+
+    def preview_section(self, plane: SectionPlane) -> None:
+        """Instant section from the display mesh while the exact one is computed."""
+        src = self._mesh_poly
+        self._section = None
+        self._preview = None
+        if src is not None:
+            cutter = vtk.vtkCutter()
+            vp = vtk.vtkPlane()
+            vp.SetOrigin(*plane.origin)
+            vp.SetNormal(*plane.normal)
+            cutter.SetCutFunction(vp)
+            cutter.SetInputData(src)
+            cutter.Update()
+            # Faces of the display mesh have their own vertices: merge the
+            # coincident cut points so the segments chain into closed loops
+            # (vtkCleanPolyData with a tolerance is far too slow here).
+            strip = vtk.vtkStripper()
+            strip.SetInputData(_merge_points(pv.wrap(cutter.GetOutput())))
+            strip.JoinContiguousSegmentsOn()
+            strip.Update()
+            contour = pv.wrap(strip.GetOutput())
+            if contour.n_points:
+                tri = vtk.vtkContourTriangulator()
+                tri.SetInputData(contour)
+                tri.Update()
+                cap = pv.wrap(tri.GetOutput())
+                if cap.n_points:
+                    ext = float(np.ptp(contour.points, axis=0).max()) or 1.0
+                    keep = np.array(self._clip_plane.GetNormal()) if self._clip_on else -plane.normal
+                    cap.points = cap.points + keep * 1e-3 * ext
+                else:
+                    cap = None
+                self._preview = (contour, cap)
         self._draw_section()
         self.plotter.render()
 
     def _draw_section(self) -> None:
         self._remove("sec_contour", "sec_cap", "sec_labels", "sec_lines")
         sec = self._section
+        if sec is None and self._preview is not None:
+            contour, cap = self._preview
+            self._actors["sec_contour"] = self._add_mesh(contour, color=PREVIEW_COLOR, line_width=2.5,
+                                                         lighting=False, pickable=False, render=False)
+            if cap is not None:
+                self._actors["sec_cap"] = self._add_mesh(cap, color=CAP_COLOR, pickable=False, render=False)
+            return
         if sec is None or sec.empty:
             return
         pts3 = sec.points3d()
@@ -377,12 +447,32 @@ class ThicknessViewer(QWidget):
                 normal=tuple(plane.normal), origin=tuple(plane.origin), bounds=self._bounds, factor=1.15,
                 color=PLANE_COLOR, implicit=True, outline_translation=False, normal_rotation=True,
                 interaction_event="always", test_callback=False, outline_opacity=0.0)
-            # No bounding-box outline, also while the widget is selected.
-            self._plane_widget.GetSelectedOutlineProperty().SetOpacity(0.0)
+            w = self._plane_widget
+            # Only the plane is shown: no bounding-box outline, normal arrow or
+            # origin sphere (also while selected). Drag the plane to push it
+            # along its normal.
+            w.GetSelectedOutlineProperty().SetOpacity(0.0)
+            for prop in (w.GetNormalProperty(), w.GetSelectedNormalProperty()):
+                prop.SetOpacity(0.0)
+            w.OriginTranslationOff()
+            w.ScaleEnabledOff()
+            w.SetHandleSize(w.GetHandleSizeMinValue())
+            self._lock_widget_normal(plane)
         elif self._plane_widget is not None:
             self._plane_widget.SetNormal(*plane.normal)
             self._plane_widget.SetOrigin(*plane.origin)
+            self._lock_widget_normal(plane)
         self.plotter.render()
+
+    def _lock_widget_normal(self, plane: SectionPlane) -> None:
+        """XY / YZ / XZ planes keep their axis (the hidden arrow cannot tilt them)."""
+        w = self._plane_widget
+        if w is None:
+            return
+        n = np.abs(plane.normal)
+        w.SetNormalToXAxis(bool(n[0] > 0.999999))
+        w.SetNormalToYAxis(bool(n[1] > 0.999999))
+        w.SetNormalToZAxis(bool(n[2] > 0.999999))
 
     def look_at_section(self, plane: SectionPlane, flip: bool = False) -> None:
         """Look straight at the cut face (from the removed side)."""
