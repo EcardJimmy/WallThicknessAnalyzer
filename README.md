@@ -10,6 +10,7 @@
 |---|---|
 | `run.bat` | 開啟桌面介面。可直接雙擊，或把 STEP 檔拖曳到上面直接開啟 |
 | `tools\create_shortcut.bat` | 在桌面建立「Wall Thickness Analyzer」捷徑（使用程式圖示 `resources\icons\app.ico`）。圖示由 `resources\icons\app.svg` 以 `tools\make_icon.py` 產生 |
+| `tools\build_exe.bat` | 打包成 Windows 執行檔（PyInstaller，設定在 `packaging\WallThicknessAnalyzer.spec`），輸出到 `dist\WallThicknessAnalyzer\`：`WallThicknessAnalyzer.exe`（桌面介面）、`WallThicknessAnalyzer-cli.exe analyze …`（批次分析）。整個資料夾複製到其他電腦即可執行，不需安裝 Python |
 | `analyze.bat` | 批次分析（不開介面），例：`analyze.bat part.step --method sphere --no-sharp-edge 1 --csv part.csv`。不帶參數雙擊會顯示說明 |
 
 第一次執行會自動建立 `.venv` 並安裝套件（需 Python 3.10 以上，建議 3.12；需連網，約數分鐘），之後直接啟動。
