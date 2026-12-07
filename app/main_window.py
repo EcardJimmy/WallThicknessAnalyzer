@@ -75,6 +75,7 @@ class MainWindow(QMainWindow):
         self.panel.displayChanged.connect(self._display_changed)
         self.panel.scaleChanged.connect(self._display_changed)
         self.panel.runRequested.connect(self.run_analysis)
+        self.panel.colors.autoRangeRequested.connect(self._auto_range)
 
         self._build_toolbar()
         self.progress = QProgressBar()
@@ -249,6 +250,24 @@ class MainWindow(QMainWindow):
         ratios = [float(a[(t >= b.lo) & (t < b.hi)].sum() / total) if total > 0 else 0.0
                   for b in self.scale.bands]
         self.panel.colors.update_histogram(ratios)
+
+    def _auto_range(self) -> None:
+        """Fit the level range to the 2-98 % area quantiles of the visible valid thickness."""
+        if self.result is None:
+            return
+        opts = self.panel.display_options()
+        r = self.result
+        v = r.valid & ~r.near_sharp_edge(opts.no_sharp_edge_distance, opts.no_sharp_edge_concave)
+        if not v.any():
+            return
+        t, a = r.thickness[v], r.area[v]
+        order = np.argsort(t)
+        cum = np.cumsum(a[order]) / a.sum()
+        lo, hi = np.interp([0.02, 0.98], cum, t[order])
+        lo, hi = np.floor(lo * 10) / 10, np.ceil(hi * 10) / 10
+        if hi <= lo:
+            hi = lo + 0.1
+        self.panel.colors.set_range(float(lo), float(hi))
 
     def _display_changed(self) -> None:
         self.viewer.options = self.panel.display_options()

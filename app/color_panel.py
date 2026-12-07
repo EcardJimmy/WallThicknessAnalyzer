@@ -1,24 +1,66 @@
-"""Colors tab: band bounds, colours and area histogram (spec §2 Colors)."""
+"""Colors tab: colour scale mode, levels/range or band bounds, area histogram (spec §2 Colors)."""
 from __future__ import annotations
 
 from typing import Optional
 
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QColorDialog, QDoubleSpinBox, QHeaderView, QLabel, QPushButton,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
+                               QHeaderView, QLabel, QPushButton, QSpinBox, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
-from viewer.color_scale import ColorScale
+from viewer.color_scale import MODE_DFM, MODE_LEVELS, ColorScale, _default_dfm_bands
+
+
+def _mm_spin(value: float) -> QDoubleSpinBox:
+    s = QDoubleSpinBox()
+    s.setDecimals(2)
+    s.setRange(0.0, 1000.0)
+    s.setSingleStep(0.1)
+    s.setValue(value)
+    s.setSuffix(" mm")
+    return s
 
 
 class ColorPanel(QWidget):
     scaleChanged = Signal()
+    autoRangeRequested = Signal()
 
     def __init__(self, scale: ColorScale, parent=None):
         super().__init__(parent)
         self.scale = scale
         layout = QVBoxLayout(self)
-        self.table = QTableWidget(len(scale.bands), 4)
+
+        form = QFormLayout()
+        self.mode = QComboBox()
+        self.mode.addItem("Uniform levels", MODE_LEVELS)
+        self.mode.addItem("DFM bands (§8)", MODE_DFM)
+        self.mode.setCurrentIndex(0 if scale.mode == MODE_LEVELS else 1)
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        form.addRow("Scale:", self.mode)
+
+        self.levels = QSpinBox()
+        self.levels.setRange(2, 64)
+        self.levels.setValue(scale.n_levels)
+        self.levels.valueChanged.connect(self._levels_changed)
+        form.addRow("Levels:", self.levels)
+
+        row = QHBoxLayout()
+        self.range_min = _mm_spin(scale.range_min)
+        self.range_max = _mm_spin(scale.range_max)
+        for s in (self.range_min, self.range_max):
+            s.valueChanged.connect(self._range_changed)
+        row.addWidget(self.range_min)
+        row.addWidget(QLabel("–"))
+        row.addWidget(self.range_max)
+        self.auto = QPushButton("Auto")
+        self.auto.setToolTip("Fit the range to the 2–98 % (area) thickness of the result")
+        self.auto.clicked.connect(self.autoRangeRequested)
+        row.addWidget(self.auto)
+        form.addRow("Range:", row)
+        layout.addLayout(form)
+
+        self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["Band", "Upper (mm)", "Color", "Area %"])
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -28,36 +70,78 @@ class ColorPanel(QWidget):
         layout.addWidget(reset)
         layout.addWidget(QLabel("Area % is weighted by surface area of valid samples."))
         self._spins: list[QDoubleSpinBox] = []
+        self._ratios: Optional[list[float]] = None
+        self._sync_enabled()
         self._build_rows()
+
+    # ------------------------------------------------------------------ rows
+    def _sync_enabled(self) -> None:
+        levels = self.scale.mode == MODE_LEVELS
+        for w in (self.levels, self.range_min, self.range_max, self.auto):
+            w.setEnabled(levels)
 
     def _build_rows(self) -> None:
         self._spins.clear()
-        n = len(self.scale.bands)
-        for row, band in enumerate(self.scale.bands):
+        bands = self.scale.bands
+        editable = self.scale.mode == MODE_DFM
+        self.table.clearContents()
+        self.table.setRowCount(len(bands))
+        for row, band in enumerate(bands):
             self.table.setItem(row, 0, QTableWidgetItem(band.label))
-            if row < n - 1:
-                spin = QDoubleSpinBox()
-                spin.setDecimals(2)
-                spin.setRange(0.0, 1000.0)
-                spin.setSingleStep(0.1)
-                spin.setValue(band.hi)
-                spin.setSuffix(" mm")
+            last = row == len(bands) - 1
+            if editable and not last:
+                spin = _mm_spin(band.hi)
                 spin.valueChanged.connect(self._bounds_changed)
                 self.table.setCellWidget(row, 1, spin)
                 self._spins.append(spin)
             else:
-                self.table.setItem(row, 1, QTableWidgetItem("∞"))
+                self.table.setItem(row, 1, QTableWidgetItem("∞" if last else f"{band.hi:.2f}"))
             btn = QPushButton()
             btn.setStyleSheet(f"background:{band.color}")
+            btn.setEnabled(editable)
             btn.clicked.connect(lambda _=False, r=row: self._pick_color(r))
             self.table.setCellWidget(row, 2, btn)
             self.table.setItem(row, 3, QTableWidgetItem("–"))
         self._refresh_labels()
+        self.update_histogram(self._ratios if self._ratios and len(self._ratios) == len(bands) else None)
 
     def _refresh_labels(self) -> None:
+        if self.scale.mode != MODE_DFM:
+            return
         for row, band in enumerate(self.scale.bands):
             hi = "∞" if band.hi == float("inf") else f"{band.hi:g}"
             self.table.item(row, 0).setText(f"{band.label}  {band.lo:g}–{hi}")
+
+    # --------------------------------------------------------------- editing
+    def _changed(self, rebuild: bool = True) -> None:
+        self._ratios = None
+        if rebuild:
+            self._build_rows()
+        self.scaleChanged.emit()
+
+    def _mode_changed(self) -> None:
+        self.scale.mode = self.mode.currentData()
+        self._sync_enabled()
+        self._changed()
+
+    def _levels_changed(self, n: int) -> None:
+        self.scale.n_levels = n
+        self._changed()
+
+    def _range_changed(self) -> None:
+        try:
+            self.scale.set_range(self.range_min.value(), self.range_max.value())
+        except ValueError:
+            return  # wait until max > min
+        self._changed()
+
+    def set_range(self, lo: float, hi: float) -> None:
+        """Set the levels range (e.g. from Auto) and redraw."""
+        for s, v in ((self.range_min, lo), (self.range_max, hi)):
+            s.blockSignals(True)
+            s.setValue(v)
+            s.blockSignals(False)
+        self._range_changed()
 
     def _bounds_changed(self) -> None:
         try:
@@ -69,7 +153,7 @@ class ColorPanel(QWidget):
                 s.blockSignals(False)
             return
         self._refresh_labels()
-        self.scaleChanged.emit()
+        self._changed(rebuild=False)
 
     def _pick_color(self, row: int) -> None:
         band = self.scale.bands[row]
@@ -80,13 +164,19 @@ class ColorPanel(QWidget):
             self.scaleChanged.emit()
 
     def _reset(self) -> None:
-        smooth = self.scale.smooth
-        fresh = ColorScale(smooth=smooth)
-        self.scale.bands = fresh.bands
-        self._build_rows()
-        self.scaleChanged.emit()
+        self.scale.dfm_bands = _default_dfm_bands()
+        fresh = ColorScale()
+        self.levels.blockSignals(True)
+        self.levels.setValue(fresh.n_levels)
+        self.levels.blockSignals(False)
+        self.scale.n_levels = fresh.n_levels
+        self.set_range(fresh.range_min, fresh.range_max)
+        self._changed()
 
     def update_histogram(self, ratios: Optional[list[float]]) -> None:
         """Show the area ratio of each band (computed against the current bounds)."""
-        for row in range(len(self.scale.bands)):
-            self.table.item(row, 3).setText("–" if ratios is None else f"{100 * ratios[row]:.1f}")
+        self._ratios = ratios
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 3)
+            if item is not None:
+                item.setText("–" if ratios is None else f"{100 * ratios[row]:.1f}")

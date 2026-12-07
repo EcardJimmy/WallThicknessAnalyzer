@@ -103,7 +103,7 @@ def run_gui(argv: list[str]) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("Wall Thickness Analyzer")
     win = MainWindow()
-    win.show()
+    win.showMaximized()
     if argv:
         win.open_file(argv[0])
     return app.exec()

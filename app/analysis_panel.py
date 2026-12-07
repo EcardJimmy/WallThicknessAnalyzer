@@ -138,7 +138,9 @@ class AnalysisPanel(QTabWidget):
         row = QHBoxLayout()
         self.discrete = QRadioButton("Discrete")
         self.smooth = QRadioButton("Smooth")
-        self.discrete.setChecked(True)
+        self.smooth.setChecked(True)
+        self.smooth.setToolTip("Continuous colours, interpolated per face (no sawtooth at sample borders)")
+        self.discrete.setToolTip("One flat colour per sample and per level")
         grp = QButtonGroup(w)
         grp.addButton(self.discrete)
         grp.addButton(self.smooth)
@@ -194,7 +196,7 @@ class AnalysisPanel(QTabWidget):
     def _reset_visual(self) -> None:
         for w_, val in ((self.focus_below_on, False), (self.focus_above_on, False),
                         (self.on_the_fly, True), (self.display_sphere, False),
-                        (self.transparency, False), (self.show_edges, True), (self.discrete, True),
+                        (self.transparency, False), (self.show_edges, True), (self.smooth, True),
                         (self.no_sharp_edge_on, False), (self.no_sharp_edge_concave, False)):
             w_.blockSignals(True)
             w_.setChecked(val)

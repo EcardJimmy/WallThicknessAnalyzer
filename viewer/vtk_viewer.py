@@ -15,7 +15,7 @@ from data.thickness_result import ThicknessResult, ThicknessResultSet
 from .color_scale import NEUTRAL_COLOR, ColorScale
 from .picking_manager import PickingManager
 from .sphere_display import contact_points, measure_line, sphere_glyph
-from .thickness_mapper import face_boundary_lines, mesh_to_polydata, result_to_polydata
+from .thickness_mapper import face_boundary_lines, mesh_to_polydata, result_to_polydata, smooth_polydata
 
 BACKGROUND = ("#1f3047", "#4a5a78")
 
@@ -61,6 +61,7 @@ class ThicknessViewer(QWidget):
         self._edges: Optional[pv.PolyData] = None
         self._result: Optional[ThicknessResultSet] = None
         self._result_poly: Optional[pv.PolyData] = None
+        self._smooth_poly: Optional[pv.PolyData] = None
         self._actors: dict[str, object] = {}
         self.options = DisplayOptions()
         self.scale = ColorScale()
@@ -87,6 +88,7 @@ class ThicknessViewer(QWidget):
         """Show the tessellated model before analysis."""
         self._result = None
         self._result_poly = None
+        self._smooth_poly = None
         self._remove_all()
         self._mesh_poly = mesh_to_polydata(mesh)
         self._edges = face_boundary_lines(mesh)
@@ -100,6 +102,7 @@ class ThicknessViewer(QWidget):
     def show_result(self, result: ThicknessResultSet) -> None:
         self._result = result
         self._result_poly = result_to_polydata(result)
+        self._smooth_poly = None  # built on first smooth display
         self.refresh()
 
     def refresh(self) -> None:
@@ -107,13 +110,20 @@ class ThicknessViewer(QWidget):
         if self._result_poly is None:
             return
         opts = self.options
-        poly = self._result_poly
+        t = self._result_poly.cell_data["thickness"]
+        smooth = self.scale.smooth
+        if smooth and self._smooth_poly is None:
+            self._smooth_poly = smooth_polydata(self._result)
+        poly = self._smooth_poly if smooth else self._result_poly
         self._remove_all()
-        t = poly.cell_data["thickness"]
         lut = self.scale.lookup_table()
         opacity = opts.opacity if opts.transparency else 1.0
-        bar = dict(title="Thickness (mm)", n_labels=7, fmt="%.1f", vertical=True,
+        n_bands = len(self.scale.bands)
+        bar = dict(title="Thickness (mm)", n_labels=min(n_bands + 1, 11), fmt="%.2f", vertical=True,
                    position_x=0.88, position_y=0.1, height=0.75, width=0.06)
+        color_args = dict(scalars="thickness", cmap=lut, clim=lut.scalar_range,
+                          nan_color=self.scale.na_color, interpolate_before_map=True,
+                          scalar_bar_args=bar)
 
         # Coloured cells: not hidden by No sharp edge and, with Focus, out of range.
         colored = ~self._result.near_sharp_edge(opts.no_sharp_edge_distance, opts.no_sharp_edge_concave)
@@ -125,29 +135,33 @@ class ThicknessViewer(QWidget):
                 if opts.focus_above_enabled:
                     in_focus |= t > opts.focus_above
             colored &= in_focus
+        # With point interpolation an invalid sample would take its neighbours'
+        # colour: draw invalid samples separately in the N/A colour.
+        na = colored & ~np.isfinite(t) if smooth else np.zeros(len(t), dtype=bool)
+        colored &= ~na
 
         if colored.all():
             self._actors["result"] = self.plotter.add_mesh(
-                poly, scalars="thickness", cmap=lut, clim=lut.scalar_range,
-                nan_color=self.scale.na_color, opacity=opacity, scalar_bar_args=bar, render=False)
+                poly, opacity=opacity, render=False, **color_args)
         else:
             # Neutral part is see-through only with Focus (CATIA style); hidden
             # sharp-edge bands alone keep the chosen opacity.
-            rest = poly.extract_cells(np.nonzero(~colored)[0])
+            rest = poly.extract_cells(np.nonzero(~colored & ~na)[0])
             if rest.n_cells:
                 self._actors["rest"] = self.plotter.add_mesh(
                     rest, color=NEUTRAL_COLOR, opacity=opacity, render=False)
+            if na.any():
+                self._actors["na"] = self.plotter.add_mesh(
+                    poly.extract_cells(np.nonzero(na)[0]), color=self.scale.na_color,
+                    opacity=1.0 if opts.focus_active else opacity, render=False)
             if colored.any():
                 part = poly.extract_cells(np.nonzero(colored)[0])
                 self._actors["focus"] = self.plotter.add_mesh(
-                    part, scalars="thickness", cmap=lut, clim=lut.scalar_range,
-                    nan_color=self.scale.na_color,
-                    opacity=1.0 if opts.focus_active else opacity,
-                    scalar_bar_args=bar, render=False)
+                    part, opacity=1.0 if opts.focus_active else opacity, render=False, **color_args)
 
         self._add_edges()
         self.picking.on_the_fly = opts.on_the_fly
-        self.picking.set_pickable([self._actors.get(k) for k in ("result", "focus", "rest")])
+        self.picking.set_pickable([self._actors.get(k) for k in ("result", "focus", "na", "rest")])
         self.plotter.render()
 
     def set_edges(self, mesh: TriMesh) -> None:
